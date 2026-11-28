@@ -78,11 +78,13 @@ pub trait Service: Send + Sync + 'static {
     fn preview(&self) -> String {
         String::new()
     }
-    /// A flow was opened: draw its first page, or return `None` when
-    /// `force_resume` asked for a `session` the service does not have.
+    /// A flow was opened by the iroh key `client`, lowercase hex: draw its
+    /// first page, or return `None` when `force_resume` asked for a
+    /// `session` the service does not have.
     async fn open(
         self: Arc<Self>,
         session: String,
+        client: String,
         force_resume: bool,
         out: Out,
     ) -> Result<Option<Arc<dyn Flow>>, String>;
@@ -288,7 +290,8 @@ pub async fn serve_stores(
                 let Ok((send, recv)) = connection.accept_bi().await else {
                     return;
                 };
-                if let Err(error) = flow(&services, send, recv).await {
+                let client = connection.remote_id().to_string().to_lowercase();
+                if let Err(error) = flow(&services, client, send, recv).await {
                     warn!("order flow ended: {error}");
                 }
             } else if alpn == HOP_ALPN {
@@ -343,6 +346,7 @@ fn metadata(service: &dyn Service) -> Metadata {
 
 async fn flow(
     services: &HashMap<String, Arc<dyn Service>>,
+    client: String,
     send: SendStream,
     recv: iroh::endpoint::RecvStream,
 ) -> Result<(), String> {
@@ -367,7 +371,7 @@ async fn flow(
     let result: Result<(), String> = async {
         let Some(flow) = service
             .clone()
-            .open(hello.session, hello.force_resume, out.clone())
+            .open(hello.session, client, hello.force_resume, out.clone())
             .await?
         else {
             info!("{}: session not found", service.name());

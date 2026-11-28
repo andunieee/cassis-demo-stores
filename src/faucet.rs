@@ -168,6 +168,7 @@ impl Service for Faucet {
     async fn open(
         self: Arc<Self>,
         session: String,
+        _client: String,
         force_resume: bool,
         out: Out,
     ) -> Result<Option<Arc<dyn Flow>>, String> {

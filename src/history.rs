@@ -37,6 +37,8 @@ pub mod schema {
         Won,
         /// Compute credits bought, one a sat.
         Credited,
+        /// Sats put into a chat balance.
+        Deposited,
     }
 
     #[entity]
@@ -184,12 +186,13 @@ impl Deed {
             Deed::Played { won } => format!("Played a casino ticket, won {won} sats"),
             Deed::Won => "Received a casino prize".into(),
             Deed::Credited => "Bought compute credits".into(),
+            Deed::Deposited => "Deposited into the chat".into(),
         }
     }
 }
 
 /// `at` as `YYYY-MM-DD HH:MM UTC`.
-fn utc(at: u64) -> String {
+pub fn utc(at: u64) -> String {
     let (days, secs) = ((at / 86_400) as i64, at % 86_400);
     // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
     let z = days + 719_468;
