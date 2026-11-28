@@ -12,7 +12,6 @@
 use crate::cop::{Icon, Out};
 use crate::faucet::{short, Faucet};
 use crate::pixels::Pixels;
-use crate::wall::Wall;
 use cassis_core::NetworkId;
 use cassis_wallet::Node;
 use hyperb_cassis_wallet::{Drafts, Host, WalletAdmin};
@@ -138,7 +137,6 @@ fn operator_key(key: &str) -> Result<String, String> {
 }
 
 pub struct Admin {
-    wall: Arc<Wall>,
     pixels: Arc<Pixels>,
     faucet: Arc<Faucet>,
     wallets: Arc<WalletAdmin>,
@@ -150,7 +148,6 @@ pub struct Admin {
 impl Admin {
     pub fn new(
         data: &std::path::Path,
-        wall: Arc<Wall>,
         pixels: Arc<Pixels>,
         faucet: Arc<Faucet>,
         wallets: Arc<WalletAdmin>,
@@ -161,7 +158,6 @@ impl Admin {
         let secret = Sha256::digest(cassis_core::keys::generate_mnemonic());
         let setup = secret.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
         Ok(Arc::new(Self {
-            wall,
             pixels,
             faucet,
             wallets,
@@ -271,7 +267,6 @@ struct View {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Wipe {
-    Wall,
     Pixels,
     Faucet,
 }
@@ -319,14 +314,12 @@ async fn session(
     out.spawn(async move {
         // Balances are only kept fresh while a session is open.
         let _watching = watcher.admin.wallets.watch();
-        let mut wall = watcher.admin.wall.subscribe();
         let mut pixels = watcher.admin.pixels.subscribe();
         let mut faucet = watcher.admin.faucet.subscribe();
         let mut wallets = watcher.admin.wallets.updates();
         let mut tick = tokio::time::interval(REFRESH);
         loop {
             tokio::select! {
-                _ = wall.recv() => {}
                 _ = pixels.recv() => {}
                 _ = faucet.recv() => {}
                 _ = wallets.recv() => {}
@@ -391,19 +384,7 @@ impl Session {
     /// Do what `action` says, returning what happened, if it is to be said.
     fn run(&self, action: &Action) -> Result<Option<String>, String> {
         let payload = action.payload.as_ref();
-        let number = |key: &str| payload.and_then(|p| p.get(key)).and_then(|v| v.as_u64());
         match action.name.as_str() {
-            "wall.delete" => {
-                let (Some(wall), Some(index)) = (number("number"), number("index")) else {
-                    return Err("which message?".into());
-                };
-                let text = payload.and_then(|p| p["text"].as_str()).unwrap_or_default();
-                match self.admin.wall.remove(wall as usize, index as usize, text) {
-                    true => Ok(Some("Message deleted.".into())),
-                    false => Err("Message not found.".into()),
-                }
-            }
-            "wall.reset" => self.ask(Wipe::Wall),
             "pixels.reset" => self.ask(Wipe::Pixels),
             "faucet.reset" => self.ask(Wipe::Faucet),
             "faucet.forget" => {
@@ -437,10 +418,6 @@ impl Session {
                 Ok(None)
             }
             "wipe.confirm" => match self.view().confirm.take() {
-                Some(Wipe::Wall) => {
-                    self.admin.wall.clear();
-                    Ok(Some("Wall reset.".into()))
-                }
                 Some(Wipe::Pixels) => {
                     self.admin.pixels.reset();
                     Ok(Some("Canvas reset.".into()))
@@ -472,9 +449,6 @@ impl Session {
             None => {}
         }
         page.child(tabs("tabs").bind("_tab").children([
-            tab("tab/wall")
-                .label("Wall of text")
-                .children(self.wall_tab(confirm == Some(Wipe::Wall))),
             tab("tab/pixels")
                 .label("Pixel wall")
                 .children(self.pixels_tab(confirm == Some(Wipe::Pixels))),
@@ -486,32 +460,6 @@ impl Session {
                 .children(self.admin.wallets.view()),
             tab("tab/operators").label("Operators").children(self.operators_tab()),
         ]))
-    }
-
-    fn wall_tab(&self, confirming: bool) -> Vec<vtree::Node> {
-        let (number, messages) = self.admin.wall.messages();
-        let list = list("wall/messages")
-            .empty("No messages.")
-            .children(messages.iter().enumerate().rev().map(|(index, message)| {
-                let id = format!("wall/{number}/{index}");
-                row(id.clone()).children([
-                    text(format!("{id}/text")).text(message.as_str()),
-                    button(format!("{id}/delete"))
-                        .variant("plain")
-                        .label("Delete")
-                        .on_press(Handler::action("wall.delete").payload(
-                            json!({"number": number, "index": index, "text": message}),
-                        )),
-                ])
-            }));
-        vec![
-            text("wall/blurb").variant("caption").text(format!(
-                "Wall {number} ({})",
-                messages.len()
-            )),
-            list,
-            wipe("wall", "Reset wall", confirming),
-        ]
     }
 
     fn faucet_tab(&self, confirming: bool) -> Vec<vtree::Node> {

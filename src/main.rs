@@ -11,7 +11,6 @@ mod cop;
 mod faucet;
 mod history;
 mod pixels;
-mod wall;
 mod web;
 
 use cassis_wallet::{Home, Node, NodeConfig};
@@ -116,7 +115,6 @@ async fn run(cli: Cli) -> Result<(), String> {
 
     let history = history::History::open(&cli.data.join("sessions.redb"))?;
     let pixels = pixels::Pixels::new(node.clone(), cli.data.join("pixels.json"), history.clone())?;
-    let wall = wall::Wall::new(node.clone(), cli.data.join("wall.json"), history.clone())?;
     let faucet = faucet::Faucet::new(
         node.clone(),
         cli.data.join("faucet.json"),
@@ -131,19 +129,17 @@ async fn run(cli: Cli) -> Result<(), String> {
     let chat = chat::Chat::new(node.clone(), cli.data.join("chat.json"), history)?;
     // The pay buttons follow the networks that are open.
     let mut networks = networks_changed.subscribe();
-    let stores = (pixels.clone(), wall.clone(), casino.clone(), compute.clone(), chat.clone());
+    let stores = (pixels.clone(), casino.clone(), compute.clone(), chat.clone());
     tokio::spawn(async move {
         while !matches!(networks.recv().await, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
             stores.0.refresh();
             stores.1.refresh();
             stores.2.refresh();
             stores.3.refresh();
-            stores.4.refresh();
         }
     });
-    let services: [(&str, Arc<dyn cop::Service>); 6] = [
+    let services: [(&str, Arc<dyn cop::Service>); 5] = [
         ("pixels", pixels.clone()),
-        ("wall", wall.clone()),
         ("faucet", faucet.clone()),
         ("casino", casino),
         ("compute", compute),
@@ -172,7 +168,7 @@ async fn run(cli: Cli) -> Result<(), String> {
         node.clone(),
     ));
 
-    let admin = admin::Admin::new(&cli.data, wall, pixels, faucet, wallets)?;
+    let admin = admin::Admin::new(&cli.data, pixels, faucet, wallets)?;
     let endpoint = cop::bind(admin_secret(&home), cop::ADMIN_ALPN).await?;
     admin.announce(&endpoint);
     let admin_server = tokio::spawn(admin::serve(admin, endpoint));
