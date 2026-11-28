@@ -8,6 +8,7 @@ use crate::history::{Deed, History, Log};
 use async_trait::async_trait;
 use hypereffect::vtree::{self, button, card, column, input, notice, row, text};
 use hypereffect::{json, Action, Handler};
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -20,8 +21,8 @@ const CREDITS_PER_CALCULATION: u64 = 1;
 /// cannot overflow.
 const MAX_PURCHASE_SATS: u64 = 100_000_000;
 const DEFAULT_PURCHASE_SATS: u64 = 100;
-/// The most characters a number being typed may have.
-const MAX_ENTRY: usize = 16;
+/// The most significant digits a number may show, or have when typed.
+const DISPLAY_DIGITS: u32 = 12;
 
 /// What `compute.json` holds.
 #[derive(Default, Serialize, Deserialize)]
@@ -212,19 +213,15 @@ impl Op {
         }
     }
 
-    fn apply(self, a: f64, b: f64) -> Result<f64, &'static str> {
-        let result = match self {
-            Op::Add => a + b,
-            Op::Sub => a - b,
-            Op::Mul => a * b,
-            Op::Div if b == 0.0 => return Err("Cannot divide by zero."),
-            Op::Div => a / b,
-        };
-        if result.is_finite() {
-            Ok(result)
-        } else {
-            Err("Overflow.")
+    fn apply(self, a: Decimal, b: Decimal) -> Result<Decimal, &'static str> {
+        match self {
+            Op::Add => a.checked_add(b),
+            Op::Sub => a.checked_sub(b),
+            Op::Mul => a.checked_mul(b),
+            Op::Div if b.is_zero() => return Err("Cannot divide by zero."),
+            Op::Div => a.checked_div(b),
         }
+        .ok_or("Overflow.")
     }
 }
 
@@ -233,7 +230,7 @@ impl Op {
 #[derive(Default)]
 struct Calculator {
     /// The result so far, or the first operand.
-    acc: Option<f64>,
+    acc: Option<Decimal>,
     op: Option<Op>,
     /// The number being typed.
     entry: String,
@@ -245,7 +242,7 @@ enum Press {
     /// Nothing to compute: the key only edited the calculator.
     Edited,
     /// `acc op entry` has to be computed, and paid for, first.
-    Compute(f64, Op, f64),
+    Compute(Decimal, Op, Decimal),
 }
 
 impl Calculator {
@@ -257,7 +254,7 @@ impl Calculator {
         if !self.entry.is_empty() {
             self.entry.clone()
         } else {
-            format_number(self.acc.unwrap_or(0.0))
+            format_number(self.acc.unwrap_or(Decimal::ZERO))
         }
     }
 
@@ -274,7 +271,8 @@ impl Calculator {
         if self.op.is_none() && self.entry.is_empty() {
             self.acc = None;
         }
-        if self.entry.len() >= MAX_ENTRY || (key == "." && self.entry.contains('.')) {
+        let digits = self.entry.bytes().filter(u8::is_ascii_digit).count();
+        if digits >= DISPLAY_DIGITS as usize || (key == "." && self.entry.contains('.')) {
             return;
         }
         match (self.entry.as_str(), key) {
@@ -286,8 +284,8 @@ impl Calculator {
 
     /// The typed number, which is valid as the keys only type digits and
     /// one point.
-    fn operand(&self) -> f64 {
-        self.entry.parse().unwrap_or(0.0)
+    fn operand(&self) -> Decimal {
+        self.entry.parse().unwrap_or(Decimal::ZERO)
     }
 
     /// Press `key`: what it asks for, or `None` for a key that is not one.
@@ -303,7 +301,7 @@ impl Calculator {
         if let Some(op) = Op::parse(key) {
             if self.entry.is_empty() {
                 // Change the operator, or start from the result or zero.
-                self.acc.get_or_insert(0.0);
+                self.acc.get_or_insert(Decimal::ZERO);
                 self.op = Some(op);
                 return Some(Press::Edited);
             }
@@ -328,22 +326,38 @@ impl Calculator {
 
     /// Take the `result` of the computation `key` asked for: `key` is the
     /// operator to go on with, or `=`.
-    fn computed(&mut self, result: f64, key: &str) {
+    fn computed(&mut self, result: Decimal, key: &str) {
         self.acc = Some(result);
         self.entry.clear();
         self.op = Op::parse(key);
     }
 }
 
-/// `number` as a calculator shows it.
-fn format_number(number: f64) -> String {
-    if number == 0.0 {
+/// `number` as a calculator shows it: rounded to [`DISPLAY_DIGITS`]
+/// significant digits, and in scientific notation when writing it out
+/// would take more digits than that.
+fn format_number(number: Decimal) -> String {
+    let number = number.round_sf(DISPLAY_DIGITS).unwrap_or(number).normalize();
+    if number.is_zero() {
         // Also -0.
-        "0".into()
-    } else if number.abs() >= 1e16 || number.abs() < 1e-9 {
-        format!("{number:e}")
+        return "0".into();
+    }
+    let plain = number.to_string();
+    // The `0` of `0.5` is not a digit of the number.
+    let digits = plain.trim_start_matches('-').trim_start_matches("0.");
+    if digits.bytes().filter(u8::is_ascii_digit).count() > DISPLAY_DIGITS as usize {
+        // An integer keeps its trailing zeros, so drop them from the
+        // mantissa.
+        let scientific = format!("{number:e}");
+        let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+        let mantissa = if mantissa.contains('.') {
+            mantissa.trim_end_matches('0').trim_end_matches('.')
+        } else {
+            mantissa
+        };
+        format!("{mantissa}e{exponent}")
     } else {
-        format!("{number}")
+        plain
     }
 }
 
@@ -580,7 +594,7 @@ mod tests {
         let mut calculator = Calculator::default();
         assert_eq!(calculator.display(), "0");
         let computed = press_all(&mut calculator, "12+3*2=");
-        assert_eq!(computed, [Press::Compute(12.0, Op::Add, 3.0), Press::Compute(15.0, Op::Mul, 2.0)]);
+        assert_eq!(computed, [Press::Compute(12.into(), Op::Add, 3.into()), Press::Compute(15.into(), Op::Mul, 2.into())]);
         assert_eq!(calculator.display(), "30");
         // Going on from the result, then starting over with a digit.
         assert_eq!(press_all(&mut calculator, "/4=").len(), 1);
@@ -596,7 +610,33 @@ mod tests {
         assert!(press_all(&mut calculator, ".5.5").is_empty());
         assert_eq!(calculator.display(), "0.55");
         assert_eq!(calculator.press("sqrt"), None);
-        assert_eq!(Op::Div.apply(1.0, 0.0), Err("Cannot divide by zero."));
+        assert_eq!(Op::Div.apply(1.into(), Decimal::ZERO), Err("Cannot divide by zero."));
+    }
+
+    #[test]
+    fn calculates_in_decimal_and_shows_few_digits() {
+        let mut calculator = Calculator::default();
+        press_all(&mut calculator, "0.1+0.2=");
+        assert_eq!(calculator.display(), "0.3");
+        press_all(&mut calculator, "1/3=");
+        assert_eq!(calculator.display(), "0.333333333333");
+        // The result keeps its precision behind the display.
+        press_all(&mut calculator, "*3=");
+        assert_eq!(calculator.display(), "1");
+        press_all(&mut calculator, "2/3=");
+        assert_eq!(calculator.display(), "0.666666666667");
+        press_all(&mut calculator, "999999999999*1000=");
+        assert_eq!(calculator.display(), "9.99999999999e14");
+        press_all(&mut calculator, "1/100000000000/10=");
+        assert_eq!(calculator.display(), "0.000000000001");
+        press_all(&mut calculator, "/10=");
+        assert_eq!(calculator.display(), "1e-13");
+        press_all(&mut calculator, "C1234567890123");
+        assert_eq!(calculator.display(), "123456789012");
+        press_all(&mut calculator, "C0.");
+        assert_eq!(calculator.operand(), Decimal::ZERO);
+        let max = Decimal::MAX.to_string();
+        assert_eq!(Op::Mul.apply(max.parse().unwrap(), 2.into()), Err("Overflow."));
     }
 
     #[test]
