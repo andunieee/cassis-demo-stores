@@ -91,6 +91,9 @@ async fn run(cli: Cli) -> Result<(), String> {
             // the stores, so the node must not bind a second endpoint with
             // the same key.
             serve: false,
+            // Unused while `serve` is off, but keep it in step with the
+            // settle loop this binary runs below.
+            settle_interval: Duration::from_secs(10),
         },
         networks,
     )
