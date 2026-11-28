@@ -252,7 +252,7 @@ fn parse_color(text: &str) -> Option<[u8; 3]> {
 /// A whole number within `1..=max` out of a signal or payload value.
 fn position(value: Option<&hypereffect::Value>, max: usize) -> Option<usize> {
     let number = value?.as_f64()?;
-    (number.fract() == 0.0 && (1.0..=max as f64).contains(&number)).then(|| number as usize)
+    (number.fract() == 0.0 && (1.0..=max as f64).contains(&number)).then_some(number as usize)
 }
 
 impl PixelFlow {

@@ -321,7 +321,10 @@ impl ChatFlow {
                 log.record(DEPOSIT_SATS, Deed::Deposited);
                 state.lock().unwrap_or_else(|e| e.into_inner()).status =
                     Status::Done(format!("Deposited {DEPOSIT_SATS} sats."));
-                let _ = service.change(|saved| Ok(saved.deposit(&client, DEPOSIT_SATS)));
+                let _ = service.change(|saved| {
+                    saved.deposit(&client, DEPOSIT_SATS);
+                    Ok(())
+                });
                 info!("chat: {DEPOSIT_SATS} sats deposited by {}", short(&client));
             },
         )
