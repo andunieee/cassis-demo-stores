@@ -2,11 +2,12 @@
 
 Demo storefronts for the [Cassis Order Protocol](https://github.com/andunieee/cassis):
 a pixel board, a wall of numbers, a faucet, a casino, a compute store
-that sells server-side arithmetic by the credit, and a chat room paid
-1 sat a message from 500-sat deposits, all served over the
-node's own iroh endpoint — the same key that is the payee of every invoice —
-plus a web page that links to them. Each store is told apart by the `store`
-parameter in its `cop://` URI.
+that sells server-side arithmetic by the credit, a chat room paid
+1 sat a message from 500-sat deposits, and a pizzeria that assembles
+virtual pizzas from a menu of serious and comical ingredients, all served
+over the node's own iroh endpoint — the same key that is the payee of every
+invoice — plus a web page that links to them. Each store is told apart by
+the `store` parameter in its `cop://` URI.
 
 ## Run
 

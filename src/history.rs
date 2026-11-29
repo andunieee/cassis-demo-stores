@@ -39,6 +39,8 @@ pub mod schema {
         Credited,
         /// Sats put into a chat balance.
         Deposited,
+        /// A virtual pizza ordered, and what was on it.
+        Ordered { pizza: String },
     }
 
     #[entity]
@@ -187,6 +189,7 @@ impl Deed {
             Deed::Won => "Received a casino prize".into(),
             Deed::Credited => "Bought compute credits".into(),
             Deed::Deposited => "Deposited into the chat".into(),
+            Deed::Ordered { pizza } => format!("Ordered a pizza: {pizza}"),
         }
     }
 }

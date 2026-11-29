@@ -11,6 +11,7 @@ mod cop;
 mod faucet;
 mod history;
 mod pixels;
+mod pizzeria;
 mod web;
 
 use cassis_wallet::{Home, Node, NodeConfig};
@@ -126,24 +127,27 @@ async fn run(cli: Cli) -> Result<(), String> {
     )?;
     let casino = casino::Casino::new(node.clone(), cli.data.join("casino.json"), history.clone())?;
     let compute = compute::Compute::new(node.clone(), cli.data.join("compute.json"), history.clone())?;
-    let chat = chat::Chat::new(node.clone(), cli.data.join("chat.json"), history)?;
+    let chat = chat::Chat::new(node.clone(), cli.data.join("chat.json"), history.clone())?;
+    let pizzeria = pizzeria::Pizzeria::new(node.clone(), cli.data.join("pizzeria.json"), history)?;
     // The pay buttons follow the networks that are open.
     let mut networks = networks_changed.subscribe();
-    let stores = (pixels.clone(), casino.clone(), compute.clone(), chat.clone());
+    let stores = (pixels.clone(), casino.clone(), compute.clone(), chat.clone(), pizzeria.clone());
     tokio::spawn(async move {
         while !matches!(networks.recv().await, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
             stores.0.refresh();
             stores.1.refresh();
             stores.2.refresh();
             stores.3.refresh();
+            stores.4.refresh();
         }
     });
-    let services: [(&str, Arc<dyn cop::Service>); 5] = [
+    let services: [(&str, Arc<dyn cop::Service>); 6] = [
         ("pixels", pixels.clone()),
         ("faucet", faucet.clone()),
         ("casino", casino),
         ("compute", compute),
         ("chat", chat),
+        ("pizzeria", pizzeria),
     ];
     // One endpoint, the node's payee identity, carries every store and the
     // node's payments. The URI's `store` parameter tells the flows apart.
