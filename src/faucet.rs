@@ -113,15 +113,16 @@ impl Faucet {
     }
 
     fn change(&self, change: impl FnOnce(&mut BTreeMap<String, u64>)) {
-        let json = {
-            let mut taken = self.taken();
-            change(&mut taken);
-            serde_json::to_vec(&*taken).expect("serialize what was taken")
-        };
+        let mut taken = self.taken();
+        change(&mut taken);
+        let json = serde_json::to_vec(&*taken).expect("serialize what was taken");
+        // Save while the lock is still held, so concurrent changes cannot
+        // write their snapshots out of order through the same temp file.
         let tmp = self.path.with_extension("tmp");
         if let Err(error) = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &self.path)) {
             tracing::error!("save {}: {error}", self.path.display());
         }
+        drop(taken);
         let _ = self.changed.send(());
     }
 }

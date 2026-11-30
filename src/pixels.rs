@@ -151,15 +151,16 @@ impl Pixels {
     }
 
     fn change(&self, change: impl FnOnce(&mut Canvas)) {
-        let json = {
-            let mut canvas = self.canvas.lock().unwrap_or_else(|e| e.into_inner());
-            change(&mut canvas);
-            serde_json::to_vec(&*canvas).expect("serialize the canvas")
-        };
+        let mut canvas = self.canvas.lock().unwrap_or_else(|e| e.into_inner());
+        change(&mut canvas);
+        let json = serde_json::to_vec(&*canvas).expect("serialize the canvas");
+        // Save while the lock is still held, so concurrent changes cannot
+        // write their snapshots out of order through the same temp file.
         let tmp = self.path.with_extension("tmp");
         if let Err(error) = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &self.path)) {
             tracing::error!("save {}: {error}", self.path.display());
         }
+        drop(canvas);
         let _ = self.changed.send(());
     }
 }

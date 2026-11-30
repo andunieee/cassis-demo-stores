@@ -168,15 +168,17 @@ impl Chat {
 
     /// Apply `change` and, if it went through, save and redraw every flow.
     fn change<T>(&self, change: impl FnOnce(&mut Saved) -> Result<T, String>) -> Result<T, String> {
-        let (result, json) = {
-            let mut saved = self.saved();
-            let result = change(&mut saved)?;
-            (result, serde_json::to_vec(&*saved).expect("serialize the chat"))
-        };
+        let mut saved = self.saved();
+        let result = change(&mut saved)?;
+        let json = serde_json::to_vec(&*saved).expect("serialize the chat");
+        // Save while the lock is still held: two asynchronous deposits that
+        // settle at once would otherwise race on the temporary file, and
+        // the older one could be the last written.
         let tmp = self.path.with_extension("tmp");
         if let Err(error) = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &self.path)) {
             tracing::error!("save {}: {error}", self.path.display());
         }
+        drop(saved);
         let _ = self.changed.send(());
         Ok(result)
     }

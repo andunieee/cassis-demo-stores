@@ -11,7 +11,6 @@
 use crate::cop::{
     min_invoice_sats, request_payment, unpayable, Flow, Icon, Out, Service, Sessions,
 };
-use crate::faucet::short;
 use crate::history::{utc, Deed, History, Log};
 use async_trait::async_trait;
 use cassis_core::unix_now;
@@ -26,30 +25,31 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 use tracing::{info, warn};
 
-/// The soonest and latest a pizza is said to arrive, in hours.
-const HOURS_MIN: u64 = 2;
-const HOURS_MAX: u64 = 10;
+/// The soonest and latest a pizza is said to arrive, in minutes.
+const ETA_MIN_MINUTES: u64 = 2 * 60;
+const ETA_MAX_MINUTES: u64 = 10 * 60;
 /// The most pending orders kept per account; the oldest are dropped.
 const KEPT_ORDERS: usize = 50;
+/// Menu prices are quoted in multiples of this, so the menu stays readable
+/// while a pizza still costs something worth paying.
+const PRICE_SCALE: u64 = 100;
 
 /// One thing on the menu.
 #[derive(Clone, Copy)]
 struct Item {
     id: &'static str,
     name: &'static str,
-    note: &'static str,
-    /// What one helping costs.
+    /// What one helping costs, before [`PRICE_SCALE`].
     sats: u64,
     /// What a little, a normal amount and a big much are called, for picks
     /// that come in quantities.
     amounts: Option<[&'static str; 3]>,
 }
 
-const fn item(id: &'static str, name: &'static str, note: &'static str, sats: u64) -> Item {
+const fn item(id: &'static str, name: &'static str, sats: u64) -> Item {
     Item {
         id,
         name,
-        note,
         sats,
         amounts: None,
     }
@@ -58,14 +58,12 @@ const fn item(id: &'static str, name: &'static str, note: &'static str, sats: u6
 const fn measured(
     id: &'static str,
     name: &'static str,
-    note: &'static str,
     sats: u64,
     amounts: [&'static str; 3],
 ) -> Item {
     Item {
         id,
         name,
-        note,
         sats,
         amounts: Some(amounts),
     }
@@ -74,7 +72,7 @@ const fn measured(
 impl Item {
     /// What `level` helpings cost: none, a little, normal, or a big much.
     fn price(&self, level: u8) -> u64 {
-        self.sats * u64::from(level)
+        self.sats * PRICE_SCALE * u64::from(level)
     }
 
     fn amount(&self, level: u8) -> &'static str {
@@ -86,61 +84,20 @@ impl Item {
 }
 
 const BASES: &[Item] = &[
-    item(
-        "neapolitan",
-        "Neapolitan-ish",
-        "Dough with a sense of tradition and no paperwork.",
-        10,
-    ),
-    item(
-        "sourdough",
-        "Sourdough Starter Named Kevin",
-        "Kevin has been alive since 2019 and has opinions.",
-        14,
-    ),
-    item(
-        "charcoal",
-        "Charcoal Black Dough",
-        "Punk rock, but make it edible.",
-        18,
-    ),
-    item(
-        "gluten-free",
-        "Gluten-Free Alibi",
-        "Nobody will know. Probably nobody.",
-        16,
-    ),
-    item(
-        "deep-dish",
-        "Chicago Deep Dish",
-        "Legally a casserole; spiritually a mattress.",
-        22,
-    ),
-    item(
-        "matzo",
-        "Matzo Emergency Base",
-        "Passed over for flavor, again.",
-        12,
-    ),
-    item(
-        "pretzel",
-        "Garlic Knot Pretzel Base",
-        "A base that has already given up on moderation.",
-        20,
-    ),
-    item(
-        "cauliflower",
-        "Cauliflower Crust (Sad)",
-        "It is trying its best and we respect that.",
-        15,
-    ),
+    item("neapolitan", "Neapolitan-ish", 10),
+    item("sourdough", "Sourdough Starter Named Kevin", 14),
+    item("charcoal", "Charcoal Black Dough", 18),
+    item("gluten-free", "Gluten-Free Alibi", 16),
+    item("deep-dish", "Chicago Deep Dish", 22),
+    item("matzo", "Matzo Emergency Base", 12),
+    item("pretzel", "Garlic Knot Pretzel Base", 20),
+    item("cauliflower", "Cauliflower Crust (Sad)", 15),
 ];
 
 const INGREDIENTS: &[Item] = &[
     measured(
         "mozzarella",
         "Mozzarella",
-        "The load-bearing cheese.",
         4,
         [
             "a polite dusting",
@@ -151,7 +108,6 @@ const INGREDIENTS: &[Item] = &[
     measured(
         "pepperoni",
         "Pepperoni",
-        "The currency of the pizza realm.",
         5,
         [
             "a token coin",
@@ -162,7 +118,6 @@ const INGREDIENTS: &[Item] = &[
     measured(
         "pineapple",
         "Pineapple",
-        "A geopolitical issue with juice.",
         6,
         [
             "one brave cube",
@@ -173,7 +128,6 @@ const INGREDIENTS: &[Item] = &[
     measured(
         "anchovies",
         "Anchovies",
-        "Tiny fish with a big public relations problem.",
         3,
         [
             "a whisper of fish",
@@ -184,7 +138,6 @@ const INGREDIENTS: &[Item] = &[
     measured(
         "mushrooms",
         "Mushrooms",
-        "Forest floor, but on purpose.",
         4,
         [
             "one shy slice",
@@ -195,7 +148,6 @@ const INGREDIENTS: &[Item] = &[
     measured(
         "olives",
         "Black Olives",
-        "Small, salty and deeply divisive.",
         4,
         [
             "a single olive, sliced",
@@ -206,14 +158,12 @@ const INGREDIENTS: &[Item] = &[
     measured(
         "onion",
         "Red Onion",
-        "For when you want to cry at dinner.",
         3,
         ["a single tear", "a normal cry", "full weeping"],
     ),
     measured(
         "jalapeno",
         "Jalapeños",
-        "A gentle negotiation with your sinuses.",
         3,
         [
             "a suggestion of heat",
@@ -224,7 +174,6 @@ const INGREDIENTS: &[Item] = &[
     measured(
         "corn",
         "Sweetcorn",
-        "Yellow dots of controversy.",
         2,
         [
             "a few kernels",
@@ -235,7 +184,6 @@ const INGREDIENTS: &[Item] = &[
     measured(
         "spinach",
         "Spinach",
-        "A salad sneaking into a pizza.",
         2,
         [
             "one ironic leaf",
@@ -246,14 +194,12 @@ const INGREDIENTS: &[Item] = &[
     measured(
         "feta",
         "Feta",
-        "Crumbly, briny and unbothered.",
         5,
         ["a crumble", "a normal sprinkle", "a feta landslide"],
     ),
     measured(
         "cheddar",
         "Cheddar",
-        "Not traditional. Extremely committed.",
         4,
         [
             "a sad shred",
@@ -264,14 +210,12 @@ const INGREDIENTS: &[Item] = &[
     measured(
         "goat-cheese",
         "Goat Cheese",
-        "A little goes a long way; a lot goes everywhere.",
         6,
         ["a single dot", "a normal goat", "the entire goat"],
     ),
     measured(
         "capers",
         "Capers",
-        "Tiny pickled grenades.",
         3,
         [
             "one lonely caper",
@@ -282,7 +226,6 @@ const INGREDIENTS: &[Item] = &[
     measured(
         "artichoke",
         "Artichoke Hearts",
-        "A vegetable with a trust issue.",
         5,
         [
             "a broken heart",
@@ -293,7 +236,6 @@ const INGREDIENTS: &[Item] = &[
     measured(
         "truffle",
         "Truffle Oil",
-        "A rumour with a price tag.",
         8,
         [
             "a rumour of truffle",
@@ -304,7 +246,6 @@ const INGREDIENTS: &[Item] = &[
     measured(
         "gold-leaf",
         "Gold Leaf",
-        "Nutritionally meaningless, socially load-bearing.",
         15,
         ["one flake", "a normal flex", "a small mortgage"],
     ),
@@ -314,7 +255,6 @@ const TOPPINGS: &[Item] = &[
     measured(
         "basil",
         "Fresh Basil",
-        "The garnish that thinks it is in charge.",
         2,
         [
             "one leaf of garnish",
@@ -325,21 +265,18 @@ const TOPPINGS: &[Item] = &[
     measured(
         "hot-honey",
         "Hot Honey",
-        "Sweet, spicy, sticky, sorry.",
         4,
         ["a drizzle", "a normal drizzle", "a bee-based emergency"],
     ),
     measured(
         "ranch",
         "Ranch Drizzle",
-        "A condiment with no indoor voice.",
         3,
         ["a tiny ranch", "a normal ranch", "ranch swamp"],
     ),
     measured(
         "bbq",
         "BBQ Sauce",
-        "Sticky diplomacy.",
         3,
         [
             "a polite squirt",
@@ -350,28 +287,24 @@ const TOPPINGS: &[Item] = &[
     measured(
         "garlic-butter",
         "Garlic Butter Crust",
-        "Your breath will arrive before you do.",
         4,
         ["a brush", "a normal brushing", "a butter crime scene"],
     ),
     measured(
         "parmesan",
         "Parmesan Snow",
-        "Weather for people who love salt.",
         5,
         ["a dusting", "a normal snowfall", "a parmesan blizzard"],
     ),
     measured(
         "oregano",
         "Oregano",
-        "The smell of a pizzeria and mild disappointment.",
         1,
         ["a pinch", "a normal pinch", "an oregano weather event"],
     ),
     measured(
         "chili-flakes",
         "Chili Flakes",
-        "Tiny red warnings.",
         2,
         [
             "one cautious flake",
@@ -382,7 +315,6 @@ const TOPPINGS: &[Item] = &[
     measured(
         "prosciutto",
         "Prosciutto",
-        "Fancy ham, draped dramatically.",
         6,
         [
             "one delicate ribbon",
@@ -393,7 +325,6 @@ const TOPPINGS: &[Item] = &[
     measured(
         "smoked-salmon",
         "Smoked Salmon",
-        "A pizza that has been to a wedding.",
         7,
         [
             "one elegant sliver",
@@ -401,16 +332,10 @@ const TOPPINGS: &[Item] = &[
             "the whole fjord",
         ],
     ),
-    item(
-        "fried-egg",
-        "Fried Egg",
-        "It is a pizza with an egg. No further questions.",
-        6,
-    ),
+    item("fried-egg", "Fried Egg", 6),
     measured(
         "sausage",
         "Sausage Crumbles",
-        "Aggressively seasoned little rocks.",
         5,
         [
             "a few pebbles",
@@ -421,82 +346,26 @@ const TOPPINGS: &[Item] = &[
 ];
 
 const EXTRAS: &[Item] = &[
-    item(
-        "tiny-table",
-        "A Tiny Plastic Pizza Table",
-        "So the lid does not touch the cheese. Essential.",
-        1,
-    ),
-    item("apology", "A Handwritten Apology", "For the pineapple.", 2),
-    item(
-        "box-hat",
-        "Pizza Box as a Hat",
-        "Structured, breathable, free.",
-        3,
-    ),
-    item(
-        "sauce-roulette",
-        "Dipping Sauce Roulette",
-        "One of them is just mayonnaise. Good luck.",
-        5,
-    ),
-    item(
-        "napkins",
-        "Extra Napkins (Optimistic)",
-        "For a situation that will exceed them.",
-        1,
-    ),
-    item(
-        "candle",
-        "A Single Birthday Candle",
-        "It is someone's birthday somewhere.",
-        2,
-    ),
-    item(
-        "garlic-bread",
-        "Garlic Bread (Side Quest)",
-        "The pizza's louder cousin.",
-        6,
-    ),
-    item(
-        "approval",
-        "A Gluten-Free Friend's Approval",
-        "Fragile, but sincere.",
-        4,
-    ),
-    item("extinguisher", "Fire Extinguisher", "For the jalapeños.", 7),
-    item("support-ranch", "Emotional Support Ranch", "It listens.", 3),
-    item(
-        "certificate",
-        "Certificate of Authenticity",
-        "Printed on very serious paper.",
-        9,
-    ),
-    item(
-        "photo",
-        "A Photo of the Pizza",
-        "For the feed. The pizza will not wait.",
-        3,
-    ),
-    item(
-        "mystery",
-        "Chef's Choice Mystery Extra",
-        "Do not ask. The chef is not sure either.",
-        1,
-    ),
-    item(
-        "tip",
-        "Tip for the Driver",
-        "The driver is a subroutine, but it appreciates it.",
-        10,
-    ),
+    item("tiny-table", "A Tiny Plastic Pizza Table", 1),
+    item("apology", "A Handwritten Apology", 2),
+    item("box-hat", "Pizza Box as a Hat", 3),
+    item("sauce-roulette", "Dipping Sauce Roulette", 5),
+    item("napkins", "Extra Napkins (Optimistic)", 1),
+    item("candle", "A Single Birthday Candle", 2),
+    item("garlic-bread", "Garlic Bread (Side Quest)", 6),
+    item("approval", "A Gluten-Free Friend's Approval", 4),
+    item("extinguisher", "Fire Extinguisher", 7),
+    item("support-ranch", "Emotional Support Ranch", 3),
+    item("certificate", "Certificate of Authenticity", 9),
+    item("photo", "A Photo of the Pizza", 3),
+    item("mystery", "Chef's Choice Mystery Extra", 1),
+    item("tip", "Tip for the Driver", 10),
 ];
 
 const DRINKS: &[Item] = &[
     measured(
         "cola",
         "Cola, Suspiciously Flat",
-        "It has been open since Tuesday.",
         3,
         [
             "a sad splash",
@@ -507,7 +376,6 @@ const DRINKS: &[Item] = &[
     measured(
         "diet-cola",
         "Diet Cola (The Guilt-Free Lie)",
-        "Zero sugar, all vibes.",
         3,
         [
             "a polite sip",
@@ -518,7 +386,6 @@ const DRINKS: &[Item] = &[
     measured(
         "orange-soda",
         "Orange Soda From 1998",
-        "Tastes like a school bus and summer.",
         4,
         [
             "a nostalgic mouthful",
@@ -529,7 +396,6 @@ const DRINKS: &[Item] = &[
     measured(
         "sparkling-water",
         "Sparkling Water, Aggressively Bubbly",
-        "The bubbles have something to prove.",
         5,
         [
             "a gentle fizz",
@@ -537,22 +403,11 @@ const DRINKS: &[Item] = &[
             "a carbonated incident",
         ],
     ),
-    item(
-        "still-water",
-        "Still Water, Mildly Judgmental",
-        "It looked at your order and said nothing.",
-        2,
-    ),
-    item(
-        "iced-tea",
-        "Iced Tea, Unsweetened and Disappointed",
-        "A beverage with a sigh.",
-        3,
-    ),
+    item("still-water", "Still Water, Mildly Judgmental", 2),
+    item("iced-tea", "Iced Tea, Unsweetened and Disappointed", 3),
     measured(
         "sweet-tea",
         "Sweet Tea (A Southern Apology)",
-        "Sugar is the love language.",
         4,
         [
             "a small apology",
@@ -563,7 +418,6 @@ const DRINKS: &[Item] = &[
     measured(
         "lemonade",
         "Lemonade, Pulp Nonfiction",
-        "A true crime of citrus.",
         5,
         [
             "a little pulp",
@@ -571,36 +425,23 @@ const DRINKS: &[Item] = &[
             "a documentary about pulp",
         ],
     ),
-    item(
-        "ginger-ale",
-        "Ginger Ale for Your Stomach",
-        "Mildly medicinal, strongly nostalgic.",
-        4,
-    ),
-    item(
-        "root-beer",
-        "Root Beer (Tastes Like a Dentist)",
-        "In a good way. Probably.",
-        4,
-    ),
+    item("ginger-ale", "Ginger Ale for Your Stomach", 4),
+    item("root-beer", "Root Beer (Tastes Like a Dentist)", 4),
     measured(
         "cold-brew",
         "Cold Brew, Now With Anxiety",
-        "Sleep is a choice.",
         6,
         ["a sip", "a normal deadline", "a caffeine-based personality"],
     ),
     measured(
         "oat-latte",
         "Oat Milk Latte, Room Temperature",
-        "Somewhere, a barista is disappointed.",
         7,
         ["a small tragedy", "a normal tragedy", "an oat milk opera"],
     ),
     measured(
         "hot-chocolate",
         "Hot Chocolate With Tiny Marshmallows",
-        "Tiny marshmallows, enormous comfort.",
         6,
         [
             "a few marshmallows",
@@ -611,7 +452,6 @@ const DRINKS: &[Item] = &[
     measured(
         "beer",
         "Beer, Virtual",
-        "Zero calories, all pretend.",
         8,
         [
             "a sad half",
@@ -619,35 +459,14 @@ const DRINKS: &[Item] = &[
             "the whole virtual brewery",
         ],
     ),
-    item(
-        "wine",
-        "Wine in a Can, Classy",
-        "It has a little straw. It is fine.",
-        9,
-    ),
-    item(
-        "pickle-juice",
-        "Pickle Juice Shot (Dare)",
-        "You will make a face. Everyone will see.",
-        1,
-    ),
-    item("milk", "Milk (Controversial)", "With pizza. Bold.", 2),
-    item(
-        "tap-water",
-        "Bottled Tap Water, Premium",
-        "Locally sourced from the tap.",
-        5,
-    ),
-    item(
-        "coconut-water",
-        "Coconut Water (Electrolyte-Adjacent)",
-        "Hydration with a hint of lie.",
-        5,
-    ),
+    item("wine", "Wine in a Can, Classy", 9),
+    item("pickle-juice", "Pickle Juice Shot (Dare)", 1),
+    item("milk", "Milk (Controversial)", 2),
+    item("tap-water", "Bottled Tap Water, Premium", 5),
+    item("coconut-water", "Coconut Water (Electrolyte-Adjacent)", 5),
     measured(
         "energy-drink",
         "Energy Drink: Legal Limit",
-        "Heart palpitations, but make it branding.",
         7,
         [
             "a cautious sip",
@@ -655,12 +474,7 @@ const DRINKS: &[Item] = &[
             "a cardiology appointment",
         ],
     ),
-    item(
-        "bartenders-choice",
-        "The Bartender's Choice",
-        "It is mostly ice and mystery.",
-        6,
-    ),
+    item("bartenders-choice", "The Bartender's Choice", 6),
 ];
 
 /// Every item on the menu, bases first.
@@ -681,12 +495,14 @@ fn is_base(id: &str) -> bool {
     BASES.iter().any(|base| base.id == id)
 }
 
-/// A uniform number of hours between [`HOURS_MIN`] and [`HOURS_MAX`].
-fn random_hours() -> u64 {
+/// A uniform number of minutes between [`ETA_MIN_MINUTES`] and
+/// [`ETA_MAX_MINUTES`].
+fn random_eta_minutes() -> u64 {
     let mut bytes = [0; 8];
     getrandom::fill(&mut bytes).expect("the system has randomness");
-    // 2^64 is not a multiple of 9, but the bias is below 1 in 10^17.
-    HOURS_MIN + u64::from_le_bytes(bytes) % (HOURS_MAX - HOURS_MIN + 1)
+    let span = ETA_MAX_MINUTES - ETA_MIN_MINUTES + 1;
+    // 2^64 is not a multiple of the span, but the bias is below 1 in 10^17.
+    ETA_MIN_MINUTES + u64::from_le_bytes(bytes) % span
 }
 
 /// One paid pizza waiting to arrive.
@@ -697,8 +513,6 @@ struct Order {
     at: u64,
     /// The delivery estimate, drawn again every time the account connects.
     eta: u64,
-    /// The hours the last estimate was for.
-    hours: u64,
     sats: u64,
     /// What was on it, as it was described when it was ordered.
     items: Vec<String>,
@@ -718,12 +532,10 @@ struct Saved {
 impl Saved {
     fn place(&mut self, client: &str, items: Vec<String>, sats: u64) -> Order {
         let now = unix_now();
-        let hours = random_hours();
         let order = Order {
             id: self.next,
             at: now,
-            eta: now + hours * 3_600,
-            hours,
+            eta: now + random_eta_minutes() * 60,
             sats,
             items,
         };
@@ -748,8 +560,7 @@ impl Saved {
         let now = unix_now();
         if let Some(orders) = self.orders.get_mut(client) {
             for order in orders {
-                order.hours = random_hours();
-                order.eta = now + order.hours * 3_600;
+                order.eta = now + random_eta_minutes() * 60;
             }
         }
     }
@@ -800,20 +611,18 @@ impl Pizzeria {
 
     /// Apply `change` and save it.
     fn change<T>(&self, change: impl FnOnce(&mut Saved) -> T) -> T {
-        let (result, json) = {
-            let mut saved = self.saved();
-            let result = change(&mut saved);
-            (
-                result,
-                serde_json::to_vec(&*saved).expect("serialize the pizzeria"),
-            )
-        };
+        let mut saved = self.saved();
+        let result = change(&mut saved);
+        let json = serde_json::to_vec(&*saved).expect("serialize the pizzeria");
+        // Save while the lock is still held, so concurrent changes cannot
+        // write their snapshots out of order through the same temp file.
         let tmp = self.path.with_extension("tmp");
         if let Err(error) =
             std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &self.path))
         {
             tracing::error!("save {}: {error}", self.path.display());
         }
+        drop(saved);
         let _ = self.changed.send(());
         result
     }
@@ -942,7 +751,7 @@ impl State {
     }
 
     fn total(&self) -> u64 {
-        self.base().sats
+        self.base().price(1)
             + self
                 .chosen
                 .iter()
@@ -953,7 +762,7 @@ impl State {
     /// What is on the pizza, in menu order, and what each thing costs.
     fn contents(&self) -> Vec<(String, u64)> {
         let base = self.base();
-        let mut contents = vec![(format!("{} (base)", base.name), base.sats)];
+        let mut contents = vec![(format!("{} (base)", base.name), base.price(1))];
         for item in all_items().filter(|item| !is_base(item.id)) {
             let level = self.level(item.id);
             if level == 0 {
@@ -1015,9 +824,7 @@ impl PizzaFlow {
             page(View {
                 state: &state,
                 orders: saved.pending(&self.client),
-                me: &self.client,
                 min,
-                history: self.log.card(),
             })
         };
         self.out.redraw(page).await
@@ -1114,11 +921,10 @@ impl Flow for PizzaFlow {
                             let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
                             state.clear();
                             state.status = Status::Ordered(format!(
-                            "Order #{} is in the oven. Estimated delivery: {} (about {} hours).",
-                            order.id,
-                            utc(order.eta),
-                            order.hours
-                        ));
+                                "Order #{} is in the oven. Estimated delivery: {}.",
+                                order.id,
+                                utc(order.eta),
+                            ));
                             signals(&state)
                         };
                         let _ = out.signal(patch).await;
@@ -1144,10 +950,7 @@ struct View<'a> {
     state: &'a State,
     /// Oldest first.
     orders: &'a [Order],
-    /// The iroh key the orders belong to.
-    me: &'a str,
     min: Option<u64>,
-    history: Option<vtree::Node>,
 }
 
 fn menu_card(id: &str, title: &str, items: &[&'static Item]) -> vtree::Node {
@@ -1169,9 +972,6 @@ fn item_control(item: &'static Item) -> vtree::Node {
             }
             column(id.clone()).gap("none").children([
                 text(format!("{id}-name")).text(item.name),
-                text(format!("{id}-note"))
-                    .variant("caption")
-                    .text(item.note),
                 select(format!("{id}-amount"))
                     .label("How much?")
                     .bind(format!("pizza.{}", item.id))
@@ -1179,15 +979,12 @@ fn item_control(item: &'static Item) -> vtree::Node {
                     .options(options),
             ])
         }
-        None => column(id.clone()).gap("none").children([
-            checkbox(format!("{id}-check"))
-                .label(format!("{} (+{} sats)", item.name, item.sats))
+        None => column(id.clone())
+            .gap("none")
+            .children([checkbox(format!("{id}-check"))
+                .label(format!("{} (+{} sats)", item.name, item.price(1)))
                 .bind(format!("pizza.{}", item.id))
-                .on_change(Handler::action("choose").payload(item.id)),
-            text(format!("{id}-note"))
-                .variant("caption")
-                .text(item.note),
-        ]),
+                .on_change(Handler::action("choose").payload(item.id))]),
     }
 }
 
@@ -1201,7 +998,6 @@ fn page(view: View) -> vtree::Node {
         Status::Ordered(text) => Some(notice("status").variant("success").text(text.as_str())),
         Status::Error(text) => Some(notice("status").variant("failure").text(text.as_str())),
     };
-    let base = state.base();
     let ingredients: Vec<_> = INGREDIENTS.iter().collect();
     let toppings: Vec<_> = TOPPINGS.iter().collect();
     let extras: Vec<_> = EXTRAS.iter().collect();
@@ -1223,11 +1019,9 @@ fn page(view: View) -> vtree::Node {
             text(format!("{id}-items"))
                 .variant("caption")
                 .text(order.items.join(", ")),
-            text(format!("{id}-eta")).variant("caption").text(format!(
-                "Estimated delivery: {} (about {} hours)",
-                utc(order.eta),
-                order.hours
-            )),
+            text(format!("{id}-eta"))
+                .variant("caption")
+                .text(format!("Estimated delivery: {}", utc(order.eta))),
         ])
     });
     column("page")
@@ -1240,7 +1034,7 @@ fn page(view: View) -> vtree::Node {
             ]),
             card("base")
                 .title("Base")
-                .children([
+                .child(
                     select("base-choice")
                         .label("Pick your foundation")
                         .bind("pizza.base")
@@ -1250,12 +1044,11 @@ fn page(view: View) -> vtree::Node {
                                 .iter()
                                 .map(|base| json!({
                                     "value": base.id,
-                                    "label": format!("{} · {} sats", base.name, base.sats),
+                                    "label": format!("{} · {} sats", base.name, base.price(1)),
                                 }))
                                 .collect::<Vec<_>>(),
                         ),
-                    text("base-note").variant("caption").text(base.note),
-                ]),
+                ),
             menu_card("ingredients", "Ingredients", &ingredients),
             menu_card("toppings", "Toppings", &toppings),
             menu_card("extras", "Extras", &extras),
@@ -1291,17 +1084,11 @@ fn page(view: View) -> vtree::Node {
             card("orders")
                 .title(format!("Pending orders ({})", view.orders.len()))
                 .child(
-                    text("orders-account")
-                        .variant("caption")
-                        .text(format!("Deliveries for the key {} — the estimate is redrawn every time you connect.", short(view.me))),
-                )
-                .child(
                     list("order-list")
                         .empty("Nothing is on its way. The oven is idle and a little sad.")
                         .children(orders),
                 ),
         ])
-        .children(view.history)
 }
 
 #[cfg(test)]
@@ -1314,25 +1101,33 @@ mod tests {
     fn quantities_cost_more() {
         let mozzarella = find("mozzarella").unwrap();
         assert_eq!(mozzarella.price(0), 0);
-        assert_eq!(mozzarella.price(1), mozzarella.sats);
-        assert_eq!(mozzarella.price(2), mozzarella.sats * 2);
-        assert_eq!(mozzarella.price(3), mozzarella.sats * 3);
+        assert_eq!(mozzarella.price(1), mozzarella.sats * PRICE_SCALE);
+        assert_eq!(mozzarella.price(2), mozzarella.sats * PRICE_SCALE * 2);
+        assert_eq!(mozzarella.price(3), mozzarella.sats * PRICE_SCALE * 3);
+        assert!(mozzarella.price(1) >= 100);
         assert_eq!(mozzarella.amount(1), "a polite dusting");
         assert_eq!(mozzarella.amount(3), "a structurally irresponsible amount");
         assert_eq!(find("tiny-table").unwrap().amount(1), "");
 
         let mut state = State::default();
-        assert_eq!(state.total(), BASES[0].sats);
+        assert_eq!(state.total(), BASES[0].price(1));
         state.chosen.insert("mozzarella".into(), 2);
         state.chosen.insert("gold-leaf".into(), 1);
         state.chosen.insert("tiny-table".into(), 1);
-        assert_eq!(state.total(), BASES[0].sats + 8 + 15 + 1);
+        let expected = BASES[0].price(1)
+            + find("mozzarella").unwrap().price(2)
+            + find("gold-leaf").unwrap().price(1)
+            + find("tiny-table").unwrap().price(1);
+        assert_eq!(state.total(), expected);
         assert_eq!(state.contents().len(), 4);
         assert_eq!(state.contents()[1].0, "Mozzarella — a normal amount");
         state.chosen.insert("mozzarella".into(), 0);
-        assert_eq!(state.total(), BASES[0].sats + 15 + 1);
+        let expected = BASES[0].price(1)
+            + find("gold-leaf").unwrap().price(1)
+            + find("tiny-table").unwrap().price(1);
+        assert_eq!(state.total(), expected);
         state.clear();
-        assert_eq!(state.total(), BASES[0].sats);
+        assert_eq!(state.total(), BASES[0].price(1));
         assert!(state.chosen.is_empty());
     }
 
@@ -1351,15 +1146,14 @@ mod tests {
     #[test]
     fn delivery_is_two_to_ten_hours_away_and_redrawn() {
         for _ in 0..100 {
-            let hours = random_hours();
-            assert!((HOURS_MIN..=HOURS_MAX).contains(&hours));
+            let minutes = random_eta_minutes();
+            assert!((ETA_MIN_MINUTES..=ETA_MAX_MINUTES).contains(&minutes));
         }
         let mut saved = Saved::default();
         let before = unix_now();
         let order = saved.place(ALICE, vec!["a base".into()], 10);
-        assert!((HOURS_MIN..=HOURS_MAX).contains(&order.hours));
-        assert!(order.eta >= before + HOURS_MIN * 3_600);
-        assert!(order.eta <= unix_now() + HOURS_MAX * 3_600);
+        assert!(order.eta >= before + ETA_MIN_MINUTES * 60);
+        assert!(order.eta <= unix_now() + ETA_MAX_MINUTES * 60);
         assert_eq!(saved.pending(ALICE).len(), 1);
         assert_eq!(saved.pending_count(), 1);
         assert_eq!(saved.pizzas, 1);
@@ -1368,11 +1162,10 @@ mod tests {
         // A later connection draws a fresh estimate, always in the future.
         let stale = saved.orders.get_mut(ALICE).unwrap();
         stale[0].eta = before;
-        stale[0].hours = 0;
         saved.refresh_eta(ALICE);
         let order = &saved.pending(ALICE)[0];
-        assert!((HOURS_MIN..=HOURS_MAX).contains(&order.hours));
-        assert!(order.eta > unix_now() + HOURS_MIN * 3_600 - 1);
+        assert!(order.eta > unix_now() + ETA_MIN_MINUTES * 60 - 1);
+        assert!(order.eta <= unix_now() + ETA_MAX_MINUTES * 60);
         // Other accounts are left alone.
         saved.place("bob", vec!["a base".into()], 10);
         saved.orders.get_mut("bob").unwrap()[0].eta = before;
@@ -1392,13 +1185,6 @@ mod tests {
 
     #[test]
     fn pages_render() {
-        let log = History::in_memory().log("pizzeria", "abc");
-        log.record(
-            10,
-            Deed::Ordered {
-                pizza: "a base".into(),
-            },
-        );
         let mut saved = Saved::default();
         saved.place(ALICE, vec!["Mozzarella — a normal amount".into()], 25);
         let orders = saved.pending(ALICE);
@@ -1419,13 +1205,7 @@ mod tests {
             };
             for (state, orders) in [(&state, &[][..]), (&busy, orders)] {
                 for min in [None, Some(1), Some(475)] {
-                    vtree::render(&page(View {
-                        state,
-                        orders,
-                        me: ALICE,
-                        min,
-                        history: log.card(),
-                    }));
+                    vtree::render(&page(View { state, orders, min }));
                 }
             }
         }

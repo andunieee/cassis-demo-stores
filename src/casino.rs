@@ -113,15 +113,16 @@ impl Casino {
     }
 
     fn change(&self, change: impl FnOnce(&mut Saved)) {
-        let json = {
-            let mut saved = self.saved();
-            change(&mut saved);
-            serde_json::to_vec(&*saved).expect("serialize the casino")
-        };
+        let mut saved = self.saved();
+        change(&mut saved);
+        let json = serde_json::to_vec(&*saved).expect("serialize the casino");
+        // Save while the lock is still held, so concurrent changes cannot
+        // write their snapshots out of order through the same temp file.
         let tmp = self.path.with_extension("tmp");
         if let Err(error) = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &self.path)) {
             tracing::error!("save {}: {error}", self.path.display());
         }
+        drop(saved);
         let _ = self.changed.send(());
     }
 }
