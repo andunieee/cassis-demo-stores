@@ -208,7 +208,7 @@ const INGREDIENTS: &[Item] = &[
         ],
     ),
     measured(
-        "goat-cheese",
+        "goat_cheese",
         "Goat Cheese",
         6,
         ["a single dot", "a normal goat", "the entire goat"],
@@ -244,7 +244,7 @@ const INGREDIENTS: &[Item] = &[
         ],
     ),
     measured(
-        "gold-leaf",
+        "gold_leaf",
         "Gold Leaf",
         15,
         ["one flake", "a normal flex", "a small mortgage"],
@@ -263,7 +263,7 @@ const TOPPINGS: &[Item] = &[
         ],
     ),
     measured(
-        "hot-honey",
+        "hot_honey",
         "Hot Honey",
         4,
         ["a drizzle", "a normal drizzle", "a bee-based emergency"],
@@ -285,7 +285,7 @@ const TOPPINGS: &[Item] = &[
         ],
     ),
     measured(
-        "garlic-butter",
+        "garlic_butter",
         "Garlic Butter Crust",
         4,
         ["a brush", "a normal brushing", "a butter crime scene"],
@@ -303,7 +303,7 @@ const TOPPINGS: &[Item] = &[
         ["a pinch", "a normal pinch", "an oregano weather event"],
     ),
     measured(
-        "chili-flakes",
+        "chili_flakes",
         "Chili Flakes",
         2,
         [
@@ -323,7 +323,7 @@ const TOPPINGS: &[Item] = &[
         ],
     ),
     measured(
-        "smoked-salmon",
+        "smoked_salmon",
         "Smoked Salmon",
         7,
         [
@@ -332,7 +332,7 @@ const TOPPINGS: &[Item] = &[
             "the whole fjord",
         ],
     ),
-    item("fried-egg", "Fried Egg", 6),
+    item("fried_egg", "Fried Egg", 6),
     measured(
         "sausage",
         "Sausage Crumbles",
@@ -346,16 +346,16 @@ const TOPPINGS: &[Item] = &[
 ];
 
 const EXTRAS: &[Item] = &[
-    item("tiny-table", "A Tiny Plastic Pizza Table", 1),
+    item("tiny_table", "A Tiny Plastic Pizza Table", 1),
     item("apology", "A Handwritten Apology", 2),
-    item("box-hat", "Pizza Box as a Hat", 3),
-    item("sauce-roulette", "Dipping Sauce Roulette", 5),
+    item("box_hat", "Pizza Box as a Hat", 3),
+    item("sauce_roulette", "Dipping Sauce Roulette", 5),
     item("napkins", "Extra Napkins (Optimistic)", 1),
     item("candle", "A Single Birthday Candle", 2),
-    item("garlic-bread", "Garlic Bread (Side Quest)", 6),
+    item("garlic_bread", "Garlic Bread (Side Quest)", 6),
     item("approval", "A Gluten-Free Friend's Approval", 4),
     item("extinguisher", "Fire Extinguisher", 7),
-    item("support-ranch", "Emotional Support Ranch", 3),
+    item("support_ranch", "Emotional Support Ranch", 3),
     item("certificate", "Certificate of Authenticity", 9),
     item("photo", "A Photo of the Pizza", 3),
     item("mystery", "Chef's Choice Mystery Extra", 1),
@@ -374,7 +374,7 @@ const DRINKS: &[Item] = &[
         ],
     ),
     measured(
-        "diet-cola",
+        "diet_cola",
         "Diet Cola (The Guilt-Free Lie)",
         3,
         [
@@ -384,7 +384,7 @@ const DRINKS: &[Item] = &[
         ],
     ),
     measured(
-        "orange-soda",
+        "orange_soda",
         "Orange Soda From 1998",
         4,
         [
@@ -394,7 +394,7 @@ const DRINKS: &[Item] = &[
         ],
     ),
     measured(
-        "sparkling-water",
+        "sparkling_water",
         "Sparkling Water, Aggressively Bubbly",
         5,
         [
@@ -403,10 +403,10 @@ const DRINKS: &[Item] = &[
             "a carbonated incident",
         ],
     ),
-    item("still-water", "Still Water, Mildly Judgmental", 2),
-    item("iced-tea", "Iced Tea, Unsweetened and Disappointed", 3),
+    item("still_water", "Still Water, Mildly Judgmental", 2),
+    item("iced_tea", "Iced Tea, Unsweetened and Disappointed", 3),
     measured(
-        "sweet-tea",
+        "sweet_tea",
         "Sweet Tea (A Southern Apology)",
         4,
         [
@@ -425,22 +425,22 @@ const DRINKS: &[Item] = &[
             "a documentary about pulp",
         ],
     ),
-    item("ginger-ale", "Ginger Ale for Your Stomach", 4),
-    item("root-beer", "Root Beer (Tastes Like a Dentist)", 4),
+    item("ginger_ale", "Ginger Ale for Your Stomach", 4),
+    item("root_beer", "Root Beer (Tastes Like a Dentist)", 4),
     measured(
-        "cold-brew",
+        "cold_brew",
         "Cold Brew, Now With Anxiety",
         6,
         ["a sip", "a normal deadline", "a caffeine-based personality"],
     ),
     measured(
-        "oat-latte",
+        "oat_latte",
         "Oat Milk Latte, Room Temperature",
         7,
         ["a small tragedy", "a normal tragedy", "an oat milk opera"],
     ),
     measured(
-        "hot-chocolate",
+        "hot_chocolate",
         "Hot Chocolate With Tiny Marshmallows",
         6,
         [
@@ -460,12 +460,12 @@ const DRINKS: &[Item] = &[
         ],
     ),
     item("wine", "Wine in a Can, Classy", 9),
-    item("pickle-juice", "Pickle Juice Shot (Dare)", 1),
+    item("pickle_juice", "Pickle Juice Shot (Dare)", 1),
     item("milk", "Milk (Controversial)", 2),
-    item("tap-water", "Bottled Tap Water, Premium", 5),
-    item("coconut-water", "Coconut Water (Electrolyte-Adjacent)", 5),
+    item("tap_water", "Bottled Tap Water, Premium", 5),
+    item("coconut_water", "Coconut Water (Electrolyte-Adjacent)", 5),
     measured(
-        "energy-drink",
+        "energy_drink",
         "Energy Drink: Legal Limit",
         7,
         [
@@ -474,7 +474,7 @@ const DRINKS: &[Item] = &[
             "a cardiology appointment",
         ],
     ),
-    item("bartenders-choice", "The Bartender's Choice", 6),
+    item("bartenders_choice", "The Bartender's Choice", 6),
 ];
 
 /// Every item on the menu, bases first.
@@ -1107,24 +1107,24 @@ mod tests {
         assert!(mozzarella.price(1) >= 100);
         assert_eq!(mozzarella.amount(1), "a polite dusting");
         assert_eq!(mozzarella.amount(3), "a structurally irresponsible amount");
-        assert_eq!(find("tiny-table").unwrap().amount(1), "");
+        assert_eq!(find("tiny_table").unwrap().amount(1), "");
 
         let mut state = State::default();
         assert_eq!(state.total(), BASES[0].price(1));
         state.chosen.insert("mozzarella".into(), 2);
-        state.chosen.insert("gold-leaf".into(), 1);
-        state.chosen.insert("tiny-table".into(), 1);
+        state.chosen.insert("gold_leaf".into(), 1);
+        state.chosen.insert("tiny_table".into(), 1);
         let expected = BASES[0].price(1)
             + find("mozzarella").unwrap().price(2)
-            + find("gold-leaf").unwrap().price(1)
-            + find("tiny-table").unwrap().price(1);
+            + find("gold_leaf").unwrap().price(1)
+            + find("tiny_table").unwrap().price(1);
         assert_eq!(state.total(), expected);
         assert_eq!(state.contents().len(), 4);
         assert_eq!(state.contents()[1].0, "Mozzarella — a normal amount");
         state.chosen.insert("mozzarella".into(), 0);
         let expected = BASES[0].price(1)
-            + find("gold-leaf").unwrap().price(1)
-            + find("tiny-table").unwrap().price(1);
+            + find("gold_leaf").unwrap().price(1)
+            + find("tiny_table").unwrap().price(1);
         assert_eq!(state.total(), expected);
         state.clear();
         assert_eq!(state.total(), BASES[0].price(1));
@@ -1141,6 +1141,19 @@ mod tests {
         assert!(!is_base("mozzarella"));
         assert!(is_base("neapolitan"));
         assert!(ids.len() > 50);
+    }
+
+    #[test]
+    fn every_pick_binds_to_a_signal_path() {
+        // The client drops a control whose bind is not a valid path, which
+        // leaves that item unselectable.
+        for item in all_items().filter(|item| !is_base(item.id)) {
+            let path = format!("pizza.{}", item.id);
+            assert!(
+                hypereffect::signals::parse_path(&path).is_some(),
+                "{path} is not a signal path"
+            );
+        }
     }
 
     #[test]
@@ -1190,7 +1203,7 @@ mod tests {
         let orders = saved.pending(ALICE);
         let mut busy = State::default();
         busy.chosen.insert("mozzarella".into(), 2);
-        busy.chosen.insert("tiny-table".into(), 1);
+        busy.chosen.insert("tiny_table".into(), 1);
         busy.base = "charcoal".into();
         let statuses = [
             Status::None,
