@@ -396,7 +396,7 @@ impl ComputeFlow {
         let min = min_invoice_sats(&self.service.node);
         let page = {
             let state = self.state();
-            page(credits, &state.calculator, &state.status, min, self.log.card())
+            page(credits, &state.calculator, &state.status, min)
         };
         self.out.redraw(page).await
     }
@@ -482,13 +482,7 @@ const KEYS: [[(&str, &str, &str); 4]; 4] = [
     [("0", "0", "0"), (".", ".", "dot"), ("=", "=", "eq"), ("+", "+", "add")],
 ];
 
-fn page(
-    credits: u64,
-    calculator: &Calculator,
-    status: &Status,
-    min: Option<u64>,
-    history: Option<vtree::Node>,
-) -> vtree::Node {
+fn page(credits: u64, calculator: &Calculator, status: &Status, min: Option<u64>) -> vtree::Node {
     let status = match status {
         Status::None => None,
         Status::Paid(text) => Some(notice("status").variant("success").text(text.as_str())),
@@ -534,6 +528,29 @@ fn page(
                 ]),
             )
     });
+    let buy = card("buy-card")
+        .title("Buy credits")
+        .child(
+            input("amount")
+                .variant("number")
+                .label("Credits to add (sats)")
+                .bind("compute.amount"),
+        )
+        .children(status)
+        .child(
+            row("buy-actions")
+                .justify("end")
+                .align("center")
+                .wrap(true)
+                .children(buy_hint.map(|why| text("buy-hint").variant("caption").text(why)))
+                .child(
+                    button("buy")
+                        .variant("primary")
+                        .label("Add credits")
+                        .disabled(unpayable.is_some())
+                        .on_press(Handler::action("buy")),
+                ),
+        );
     column("page")
         .children([
             column("heading").gap("none").children([
@@ -542,34 +559,18 @@ fn page(
                     .variant("caption")
                     .text("Arithmetic performed on our servers. 1 sat buys 1 credit, 1 credit buys 1 calculation."),
             ]),
-            card("balance")
-                .title(format!("Balance: {credits} credit{}", if credits == 1 { "" } else { "s" }))
-                .child(
-                    input("amount")
-                        .variant("number")
-                        .label("Credits to add (sats)")
-                        .bind("compute.amount"),
-                )
-                .children(status)
-                .child(
-                    row("buy-actions")
-                        .justify("end")
-                        .align("center")
-                        .wrap(true)
-                        .children(
-                            buy_hint.map(|why| text("buy-hint").variant("caption").text(why)),
-                        )
-                        .child(
-                            button("buy")
-                                .variant("primary")
-                                .label("Add credits")
-                                .disabled(unpayable.is_some())
-                                .on_press(Handler::action("buy")),
-                        ),
-                ),
+            card("balance").child(
+                column("balance-view").gap("none").children([
+                    text("balance-label").variant("caption").text("Balance"),
+                    text("credits").variant("h1").text(format!(
+                        "{credits} credit{}",
+                        if credits == 1 { "" } else { "s" }
+                    )),
+                ]),
+            ),
         ])
         .children(calculator)
-        .children(history)
+        .child(buy)
 }
 
 #[cfg(test)]
@@ -650,8 +651,8 @@ mod tests {
         // vtree panics on an id used twice anywhere in the tree.
         for status in &statuses {
             for min in [None, Some(1), Some(475)] {
-                vtree::render(&page(0, &Calculator::default(), status, min, None));
-                vtree::render(&page(5, &busy, status, min, log.card()));
+                vtree::render(&page(0, &Calculator::default(), status, min));
+                vtree::render(&page(5, &busy, status, min));
             }
         }
     }
