@@ -62,6 +62,24 @@ impl Compute {
         let _ = self.changed.send(());
     }
 
+    /// Fires when a balance changes.
+    pub fn subscribe(&self) -> broadcast::Receiver<()> {
+        self.changed.subscribe()
+    }
+
+    /// Credits sold and calculations done, ever.
+    pub fn totals(&self) -> (u64, u64) {
+        let saved = self.saved();
+        (saved.sold, saved.calculations)
+    }
+
+    /// The credits of every session that bought any, the most first.
+    pub fn balances(&self) -> Vec<(String, u64)> {
+        let mut balances: Vec<_> = self.saved().credits.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        balances.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        balances
+    }
+
     fn saved(&self) -> std::sync::MutexGuard<'_, Saved> {
         self.saved.lock().unwrap_or_else(|e| e.into_inner())
     }

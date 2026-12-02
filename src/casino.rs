@@ -64,6 +64,24 @@ impl Casino {
         let _ = self.changed.send(());
     }
 
+    /// Fires when the pot or a prize changes.
+    pub fn subscribe(&self) -> broadcast::Receiver<()> {
+        self.changed.subscribe()
+    }
+
+    /// The pot, and the tickets and wins ever.
+    pub fn totals(&self) -> (u64, u64, u64) {
+        let saved = self.saved();
+        (saved.pot, saved.tickets, saved.wins)
+    }
+
+    /// The prizes not paid yet, by session, the biggest first.
+    pub fn prizes_owed(&self) -> Vec<(String, u64)> {
+        let mut owed: Vec<_> = self.saved().owed.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        owed.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        owed
+    }
+
     fn saved(&self) -> std::sync::MutexGuard<'_, Saved> {
         self.saved.lock().unwrap_or_else(|e| e.into_inner())
     }

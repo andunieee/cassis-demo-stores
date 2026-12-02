@@ -129,6 +129,14 @@ async fn run(cli: Cli) -> Result<(), String> {
     let compute = compute::Compute::new(node.clone(), cli.data.join("compute.json"), history.clone())?;
     let chat = chat::Chat::new(node.clone(), cli.data.join("chat.json"), history.clone())?;
     let pizzeria = pizzeria::Pizzeria::new(node.clone(), cli.data.join("pizzeria.json"), history)?;
+    let admin_stores = admin::Stores {
+        pixels: pixels.clone(),
+        faucet: faucet.clone(),
+        casino: casino.clone(),
+        compute: compute.clone(),
+        chat: chat.clone(),
+        pizzeria: pizzeria.clone(),
+    };
     // The pay buttons follow the networks that are open.
     let mut networks = networks_changed.subscribe();
     let stores = (pixels.clone(), casino.clone(), compute.clone(), chat.clone(), pizzeria.clone());
@@ -142,8 +150,8 @@ async fn run(cli: Cli) -> Result<(), String> {
         }
     });
     let services: [(&str, Arc<dyn cop::Service>); 6] = [
-        ("pixels", pixels.clone()),
-        ("faucet", faucet.clone()),
+        ("pixels", pixels),
+        ("faucet", faucet),
         ("casino", casino),
         ("compute", compute),
         ("chat", chat),
@@ -172,7 +180,7 @@ async fn run(cli: Cli) -> Result<(), String> {
         node.clone(),
     ));
 
-    let admin = admin::Admin::new(&cli.data, pixels, faucet, wallets)?;
+    let admin = admin::Admin::new(&cli.data, admin_stores, wallets)?;
     let endpoint = cop::bind(admin_secret(&home), cop::ADMIN_ALPN).await?;
     admin.announce(&endpoint);
     let admin_server = tokio::spawn(admin::serve(admin, endpoint));

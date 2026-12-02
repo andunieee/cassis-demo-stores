@@ -1,7 +1,7 @@
 //! The admin interface: a hyperb app over iroh, at `hyperb://<id>/admin`,
-//! for the operators of this server, which can take texts off the wall,
-//! wipe the wall and the picture, see what the faucet gave and let wallets
-//! take from it again, and manage the wallets that get paid
+//! for the operators of this server, which can wipe the wall, see what the
+//! faucet gave and let wallets take from it again, see what every customer
+//! of the other stores holds, and manage the wallets that get paid
 //! (see `hyperb-cassis-wallet`).
 //!
 //! Only the keys listed in `operators.json` in the data directory are let
@@ -9,9 +9,13 @@
 //! the console: the key that opens it becomes an operator. An operator can
 //! let other keys in, and take them out again, from the Operators tab.
 
+use crate::casino::Casino;
+use crate::chat::Chat;
+use crate::compute::Compute;
 use crate::cop::{Icon, Out};
 use crate::faucet::{short, Faucet};
 use crate::pixels::Pixels;
+use crate::pizzeria::Pizzeria;
 use cassis_core::NetworkId;
 use cassis_wallet::Node;
 use hyperb_cassis_wallet::{Drafts, Host, WalletAdmin};
@@ -136,9 +140,18 @@ fn operator_key(key: &str) -> Result<String, String> {
         .map_err(|_| "an operator key is the key of an iroh endpoint".into())
 }
 
+/// The stores the interface shows.
+pub struct Stores {
+    pub pixels: Arc<Pixels>,
+    pub faucet: Arc<Faucet>,
+    pub casino: Arc<Casino>,
+    pub compute: Arc<Compute>,
+    pub chat: Arc<Chat>,
+    pub pizzeria: Arc<Pizzeria>,
+}
+
 pub struct Admin {
-    pixels: Arc<Pixels>,
-    faucet: Arc<Faucet>,
+    stores: Stores,
     wallets: Arc<WalletAdmin>,
     operators: Operators,
     /// The secret of this start's pairing link, until a key uses it.
@@ -148,8 +161,7 @@ pub struct Admin {
 impl Admin {
     pub fn new(
         data: &std::path::Path,
-        pixels: Arc<Pixels>,
-        faucet: Arc<Faucet>,
+        stores: Stores,
         wallets: Arc<WalletAdmin>,
     ) -> Result<Arc<Self>, String> {
         let operators = Operators::load(data.join("operators.json"))?;
@@ -158,8 +170,7 @@ impl Admin {
         let secret = Sha256::digest(cassis_core::keys::generate_mnemonic());
         let setup = secret.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
         Ok(Arc::new(Self {
-            pixels,
-            faucet,
+            stores,
             wallets,
             operators,
             setup: Mutex::new(Some(setup)),
@@ -314,14 +325,23 @@ async fn session(
     out.spawn(async move {
         // Balances are only kept fresh while a session is open.
         let _watching = watcher.admin.wallets.watch();
-        let mut pixels = watcher.admin.pixels.subscribe();
-        let mut faucet = watcher.admin.faucet.subscribe();
+        let stores = &watcher.admin.stores;
+        let mut pixels = stores.pixels.subscribe();
+        let mut faucet = stores.faucet.subscribe();
+        let mut casino = stores.casino.subscribe();
+        let mut compute = stores.compute.subscribe();
+        let mut chat = stores.chat.subscribe();
+        let mut pizzeria = stores.pizzeria.subscribe();
         let mut wallets = watcher.admin.wallets.updates();
         let mut tick = tokio::time::interval(REFRESH);
         loop {
             tokio::select! {
                 _ = pixels.recv() => {}
                 _ = faucet.recv() => {}
+                _ = casino.recv() => {}
+                _ = compute.recv() => {}
+                _ = chat.recv() => {}
+                _ = pizzeria.recv() => {}
                 _ = wallets.recv() => {}
                 _ = tick.tick() => {}
             }
@@ -389,7 +409,7 @@ impl Session {
             "faucet.reset" => self.ask(Wipe::Faucet),
             "faucet.forget" => {
                 let wallet = payload.and_then(|p| p["wallet"].as_str()).unwrap_or_default();
-                match self.admin.faucet.forget(wallet) {
+                match self.admin.stores.faucet.forget(wallet) {
                     true => Ok(Some(format!("Reset {}.", short(wallet)))),
                     false => Err("Wallet not found.".into()),
                 }
@@ -419,11 +439,11 @@ impl Session {
             }
             "wipe.confirm" => match self.view().confirm.take() {
                 Some(Wipe::Pixels) => {
-                    self.admin.pixels.reset();
+                    self.admin.stores.pixels.reset();
                     Ok(Some("Canvas reset.".into()))
                 }
                 Some(Wipe::Faucet) => {
-                    self.admin.faucet.reset();
+                    self.admin.stores.faucet.reset();
                     Ok(Some("Faucet reset.".into()))
                 }
                 None => Err("Nothing to confirm.".into()),
@@ -455,6 +475,10 @@ impl Session {
             tab("tab/faucet")
                 .label("Faucet")
                 .children(self.faucet_tab(confirm == Some(Wipe::Faucet))),
+            tab("tab/casino").label("Casino").children(self.casino_tab()),
+            tab("tab/compute").label("Compute").children(self.compute_tab()),
+            tab("tab/chat").label("Chat").children(self.chat_tab()),
+            tab("tab/pizzeria").label("Pizzeria").children(self.pizzeria_tab()),
             tab("tab/wallets")
                 .label("Wallets")
                 .children(self.admin.wallets.view()),
@@ -463,7 +487,7 @@ impl Session {
     }
 
     fn faucet_tab(&self, confirming: bool) -> Vec<vtree::Node> {
-        let wallets = self.admin.faucet.wallets();
+        let wallets = self.admin.stores.faucet.wallets();
         let total: u64 = wallets.iter().map(|(_, sats)| sats).sum();
         vec![
             text("faucet/blurb")
@@ -485,13 +509,80 @@ impl Session {
         ]
     }
 
+    fn casino_tab(&self) -> Vec<vtree::Node> {
+        let casino = &self.admin.stores.casino;
+        let (pot, tickets, wins) = casino.totals();
+        let owed = casino.prizes_owed();
+        vec![
+            text("casino/blurb")
+                .variant("caption")
+                .text(format!("Pot: {pot} sats; {tickets} ticket(s), {wins} win(s)")),
+            text("casino/owed-title").variant("h2").text("Prizes owed"),
+            balances(
+                "casino/owed",
+                owed.iter().map(|(session, sats)| (short(session), format!("{sats} sats"))),
+            ),
+        ]
+    }
+
+    fn compute_tab(&self) -> Vec<vtree::Node> {
+        let compute = &self.admin.stores.compute;
+        let (sold, calculations) = compute.totals();
+        let credits = compute.balances();
+        let left: u64 = credits.iter().map(|(_, credits)| credits).sum();
+        vec![
+            text("compute/blurb").variant("caption").text(format!(
+                "{sold} credit(s) sold, {calculations} calculation(s) done, {left} credit(s) left"
+            )),
+            balances(
+                "compute/balances",
+                credits
+                    .iter()
+                    .map(|(session, credits)| (short(session), format!("{credits} credit(s)"))),
+            ),
+        ]
+    }
+
+    fn chat_tab(&self) -> Vec<vtree::Node> {
+        let chat = &self.admin.stores.chat;
+        let users = chat.balances();
+        vec![
+            text("chat/blurb")
+                .variant("caption")
+                .text(format!("{} message(s) by {} user(s)", chat.messages(), users.len())),
+            balances(
+                "chat/balances",
+                users.iter().map(|(who, balance, deposited)| {
+                    (who.clone(), format!("{balance} sats left of {deposited} deposited"))
+                }),
+            ),
+        ]
+    }
+
+    fn pizzeria_tab(&self) -> Vec<vtree::Node> {
+        let pizzeria = &self.admin.stores.pizzeria;
+        let (pizzas, sats) = pizzeria.totals();
+        vec![
+            text("pizzeria/blurb")
+                .variant("caption")
+                .text(format!("{pizzas} pizza(s) ordered for {sats} sats")),
+            text("pizzeria/pending-title").variant("h2").text("Waiting for delivery"),
+            balances(
+                "pizzeria/pending",
+                pizzeria.customers().iter().map(|(key, orders, sats)| {
+                    (short(key), format!("{orders} order(s), {sats} sats"))
+                }),
+            ),
+        ]
+    }
+
     fn pixels_tab(&self, confirming: bool) -> Vec<vtree::Node> {
         vec![
             text("pixels/blurb")
                 .variant("caption")
-                .text(format!("{} painted", self.admin.pixels.painted())),
+                .text(format!("{} painted", self.admin.stores.pixels.painted())),
             image("pixels/canvas")
-                .src(self.admin.pixels.image())
+                .src(self.admin.stores.pixels.image())
                 .alt("Pixel wall")
                 .variant("full"),
             wipe("pixels", "Reset canvas", confirming),
@@ -533,6 +624,17 @@ impl Session {
             ]),
         ]
     }
+}
+
+/// A list of who holds what, from `(who, what)` pairs.
+fn balances(id: &str, rows: impl Iterator<Item = (String, String)>) -> vtree::Node {
+    list(id).empty("None.").children(rows.enumerate().map(|(i, (who, what))| {
+        let id = format!("{id}/{i}");
+        row(id.clone()).justify("between").children([
+            text(format!("{id}/who")).text(who),
+            text(format!("{id}/what")).text(what),
+        ])
+    }))
 }
 
 /// A button that wipes something, after asking.

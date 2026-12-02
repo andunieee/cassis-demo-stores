@@ -162,6 +162,29 @@ impl Chat {
         let _ = self.changed.send(());
     }
 
+    /// Fires when a balance, a name or the messages change.
+    pub fn subscribe(&self) -> broadcast::Receiver<()> {
+        self.changed.subscribe()
+    }
+
+    /// The messages ever posted.
+    pub fn messages(&self) -> u64 {
+        self.saved().next
+    }
+
+    /// Who every user that deposited is, with their balance and what they
+    /// deposited in all, the biggest balance first.
+    pub fn balances(&self) -> Vec<(String, u64, u64)> {
+        let saved = self.saved();
+        let mut users: Vec<_> = saved
+            .users
+            .iter()
+            .map(|(key, user)| (saved.who(key), user.balance, user.deposited))
+            .collect();
+        users.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        users
+    }
+
     fn saved(&self) -> std::sync::MutexGuard<'_, Saved> {
         self.saved.lock().unwrap_or_else(|e| e.into_inner())
     }

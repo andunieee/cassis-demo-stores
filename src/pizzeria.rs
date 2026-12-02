@@ -605,6 +605,31 @@ impl Pizzeria {
         let _ = self.changed.send(());
     }
 
+    /// Fires when an order is placed.
+    pub fn subscribe(&self) -> broadcast::Receiver<()> {
+        self.changed.subscribe()
+    }
+
+    /// The pizzas ordered and the sats paid for them, ever.
+    pub fn totals(&self) -> (u64, u64) {
+        let saved = self.saved();
+        (saved.pizzas, saved.sats)
+    }
+
+    /// Every customer with orders waiting, how many and what they paid
+    /// for them, the most orders first.
+    pub fn customers(&self) -> Vec<(String, usize, u64)> {
+        let mut customers: Vec<_> = self
+            .saved()
+            .orders
+            .iter()
+            .filter(|(_, orders)| !orders.is_empty())
+            .map(|(key, orders)| (key.clone(), orders.len(), orders.iter().map(|o| o.sats).sum()))
+            .collect();
+        customers.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        customers
+    }
+
     fn saved(&self) -> std::sync::MutexGuard<'_, Saved> {
         self.saved.lock().unwrap_or_else(|e| e.into_inner())
     }
