@@ -309,8 +309,8 @@ async fn session(
     result: Option<Result<String, String>>,
 ) -> Result<(), String> {
     let metadata = Metadata::new()
-        .name("Demo stores admin")
-        .description("Moderate the stores, the faucet and the wallets that get paid")
+        .name("cassis_demo_stores admin")
+        .description("moderate the stores, the faucet and the wallets that get paid")
         .icon(ICON.url());
     out.send(ServerMessage::from(metadata).to_line()).await?;
     let session = Arc::new(Session {

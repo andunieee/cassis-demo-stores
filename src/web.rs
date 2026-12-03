@@ -44,7 +44,7 @@ fn document(head: &str, body: &str) -> Html<String> {
     Html(format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <title>Cassis demo stores</title><style>{STYLE}</style>{head}</head>\
+         <title>cassis_demo_stores</title><style>{STYLE}</style>{head}</head>\
          <body><main>{body}</main></body></html>"
     ))
 }
