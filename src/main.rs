@@ -53,7 +53,7 @@ fn admin_secret(home: &Home) -> [u8; 32] {
     Sha256::new()
         .chain_update(b"cassis-demo-stores/")
         .chain_update("admin")
-        .chain_update(home.keys.order_endpoint_secret())
+        .chain_update(home.keys.admin_endpoint_secret())
         .finalize()
         .into()
 }
@@ -87,26 +87,14 @@ async fn run(cli: Cli) -> Result<(), String> {
             keys: home.keys.clone(),
             db: home.db.clone(),
             span,
-            // The one endpoint below serves the node's payments as well as
-            // the stores, so the node must not bind a second endpoint with
-            // the same key.
-            serve: false,
-            // Unused while `serve` is off, but keep it in step with the
-            // settle loop this binary runs below.
+            // The node binds the one receiver endpoint, which serves its
+            // payments as well as the stores (the COP ALPN is added below).
+            serve: true,
             settle_interval: Duration::from_secs(10),
         },
         networks,
     )
     .await?;
-    let settler = node.clone();
-    node.spawn(async move {
-        let mut ticker = tokio::time::interval(Duration::from_secs(10));
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            ticker.tick().await;
-            settler.settle_once().await;
-        }
-    });
     let networks_changed = tokio::sync::broadcast::channel(4).0;
     wallets.attach(Arc::new(admin::NodeHost {
         node: node.clone(),
@@ -157,9 +145,10 @@ async fn run(cli: Cli) -> Result<(), String> {
         ("chat", chat),
         ("pizzeria", pizzeria),
     ];
-    // One endpoint, the node's payee identity, carries every store and the
-    // node's payments. The URI's `store` parameter tells the flows apart.
-    let store_endpoint = cop::bind_many(home.keys.iroh, &[cop::ALPN, cop::HOP_ALPN]).await?;
+    // One endpoint, the node's receiver identity, carries every store and
+    // the node's payments. The URI's `store` parameter tells the flows
+    // apart.
+    let store_endpoint = node.transport().endpoint().clone();
     let mut stores = HashMap::new();
     let mut listings = Vec::new();
     for (slug, service) in services {
@@ -174,11 +163,7 @@ async fn run(cli: Cli) -> Result<(), String> {
         });
         stores.insert(slug.to_string(), service);
     }
-    let servers = tokio::spawn(cop::serve_stores(
-        store_endpoint.clone(),
-        stores,
-        node.clone(),
-    ));
+    cop::serve_stores(node.transport(), stores);
 
     let admin = admin::Admin::new(&cli.data, admin_stores, wallets)?;
     let endpoint = cop::bind(admin_secret(&home), cop::ADMIN_ALPN).await?;
@@ -195,9 +180,7 @@ async fn run(cli: Cli) -> Result<(), String> {
         })
         .await
         .map_err(|e| format!("serve the web page: {e}"))?;
-    servers.abort();
     admin_server.abort();
-    store_endpoint.close().await;
     node.shutdown().await;
     Ok(())
 }

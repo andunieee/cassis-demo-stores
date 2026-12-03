@@ -2577,7 +2577,7 @@ dependencies = [
 [[package]]
 name = "cassis-arkade"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?rev=76143504e95554287e9e01fb2094d13b896a1f3c#76143504e95554287e9e01fb2094d13b896a1f3c"
+source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
 dependencies = [
  "ark-bdk-wallet",
  "ark-client",
@@ -2598,7 +2598,7 @@ dependencies = [
 [[package]]
 name = "cassis-bark-lightning"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?rev=76143504e95554287e9e01fb2094d13b896a1f3c#76143504e95554287e9e01fb2094d13b896a1f3c"
+source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
 dependencies = [
  "async-trait",
  "bark-bitcoin-ext",
@@ -2611,7 +2611,7 @@ dependencies = [
 [[package]]
 name = "cassis-bitcoin"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?rev=76143504e95554287e9e01fb2094d13b896a1f3c#76143504e95554287e9e01fb2094d13b896a1f3c"
+source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
 dependencies = [
  "async-trait",
  "bitcoin",
@@ -2624,7 +2624,7 @@ dependencies = [
 [[package]]
 name = "cassis-cashu"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?rev=76143504e95554287e9e01fb2094d13b896a1f3c#76143504e95554287e9e01fb2094d13b896a1f3c"
+source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2642,7 +2642,7 @@ dependencies = [
 [[package]]
 name = "cassis-core"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?rev=76143504e95554287e9e01fb2094d13b896a1f3c#76143504e95554287e9e01fb2094d13b896a1f3c"
+source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2699,7 +2699,7 @@ dependencies = [
 [[package]]
 name = "cassis-fedimint"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?rev=76143504e95554287e9e01fb2094d13b896a1f3c#76143504e95554287e9e01fb2094d13b896a1f3c"
+source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2725,7 +2725,7 @@ dependencies = [
 [[package]]
 name = "cassis-liquid"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?rev=76143504e95554287e9e01fb2094d13b896a1f3c#76143504e95554287e9e01fb2094d13b896a1f3c"
+source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
 dependencies = [
  "async-trait",
  "cassis-core",
@@ -2746,7 +2746,7 @@ dependencies = [
 [[package]]
 name = "cassis-lnd"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?rev=76143504e95554287e9e01fb2094d13b896a1f3c#76143504e95554287e9e01fb2094d13b896a1f3c"
+source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2763,7 +2763,7 @@ dependencies = [
 [[package]]
 name = "cassis-networks"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?rev=76143504e95554287e9e01fb2094d13b896a1f3c#76143504e95554287e9e01fb2094d13b896a1f3c"
+source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
 dependencies = [
  "cassis-arkade",
  "cassis-bark-lightning",
@@ -2780,7 +2780,7 @@ dependencies = [
 [[package]]
 name = "cassis-rootstock"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?rev=76143504e95554287e9e01fb2094d13b896a1f3c#76143504e95554287e9e01fb2094d13b896a1f3c"
+source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
 dependencies = [
  "alloy",
  "async-trait",
@@ -2793,7 +2793,7 @@ dependencies = [
 [[package]]
 name = "cassis-wallet"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?rev=76143504e95554287e9e01fb2094d13b896a1f3c#76143504e95554287e9e01fb2094d13b896a1f3c"
+source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
 dependencies = [
  "async-trait",
  "cassis-core",
@@ -6159,7 +6159,7 @@ dependencies = [
 [[package]]
 name = "hyperb-cassis-wallet"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?rev=76143504e95554287e9e01fb2094d13b896a1f3c#76143504e95554287e9e01fb2094d13b896a1f3c"
+source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
 dependencies = [
  "cassis-core",
  "cassis-networks",

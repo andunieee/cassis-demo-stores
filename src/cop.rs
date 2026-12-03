@@ -5,9 +5,8 @@
 
 use crate::history::{History, Log};
 use async_trait::async_trait;
-use cassis_core::protocol::{Request, Response};
-pub use cassis_core::protocol::ALPN as HOP_ALPN;
 use cassis_core::routing;
+use cassis_core::transport::Transport;
 use cassis_core::{unix_now, Invoice};
 use cassis_wallet::db::{InvoiceHash, InvoiceState};
 use cassis_wallet::node::DEFAULT_MAX_ROUTES;
@@ -15,7 +14,7 @@ use cassis_wallet::Node;
 use hypereffect::message::{encode_line, parse_line};
 use hypereffect::vtree;
 use hypereffect::{json, Action, Close, LogType, Map, Metadata, RendererMessage, ServerMessage, Value};
-use iroh::endpoint::{presets, Connection, SendStream};
+use iroh::endpoint::{presets, SendStream};
 use iroh::{Endpoint, SecretKey};
 use std::collections::HashMap;
 use std::future::Future;
@@ -32,10 +31,6 @@ pub const ALPN: &[u8] = b"cassis-order";
 pub const ADMIN_ALPN: &[u8] = b"hyperb/0/admin";
 pub const SESSION_NOT_FOUND: &str = "session_not_found";
 const INVOICE_TTL_SECS: u64 = 15 * 60;
-/// A hop request and its answer are small JSON; more than this is a peer
-/// gone wrong, not a request.
-const MAX_HOP_BYTES: usize = 1024 * 1024;
-const HOP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The sessions of a service, kept by the client's `session` token: what
 /// a flow is in the middle of, in memory, and what was done in it, in the
@@ -268,25 +263,16 @@ pub fn encode(text: &str) -> String {
         .collect()
 }
 
-/// Serve every service on `endpoint` until it closes. One endpoint, the
-/// node's payee identity, carries both the COP flows and `cassis-hop/9`
-/// payments: a COP `hello` picks its service by the `store` parameter the
-/// URI carries, and hop requests go to the node.
-pub async fn serve_stores(
-    endpoint: Endpoint,
-    services: HashMap<String, Arc<dyn Service>>,
-    node: Node,
-) {
-    while let Some(incoming) = endpoint.accept().await {
-        let services = services.clone();
-        let node = node.clone();
-        tokio::spawn(async move {
-            let connection = match incoming.await {
-                Ok(connection) => connection,
-                Err(error) => return warn!("connection failed: {error}"),
-            };
-            let alpn = connection.alpn();
-            if alpn == ALPN {
+/// Serve every service on the node's receiver endpoint. One identity
+/// carries the COP flows and the node's `cassis-hop` payments: a COP
+/// `hello` picks its service by the `store` parameter the URI carries,
+/// and hop requests are answered by the node itself.
+pub fn serve_stores(transport: &Transport, services: HashMap<String, Arc<dyn Service>>) {
+    transport.accept(
+        ALPN,
+        Arc::new(move |connection| {
+            let services = services.clone();
+            tokio::spawn(async move {
                 let Ok((send, recv)) = connection.accept_bi().await else {
                     return;
                 };
@@ -294,16 +280,10 @@ pub async fn serve_stores(
                 if let Err(error) = flow(&services, client, send, recv).await {
                     warn!("order flow ended: {error}");
                 }
-            } else if alpn == HOP_ALPN {
-                if let Err(error) = answer_hop(&connection, &node).await {
-                    warn!("hop request failed: {error}");
-                }
-            } else {
-                warn!("ignoring connection on unknown alpn {}", String::from_utf8_lossy(alpn));
-            }
-            connection.close(0u32.into(), b"done");
-        });
-    }
+                connection.close(0u32.into(), b"done");
+            });
+        }),
+    );
 }
 
 /// The first line of a COP flow.
@@ -399,32 +379,6 @@ async fn flow(
     .await;
     out.stop();
     result
-}
-
-/// Answer one `cassis-hop/9` request on the shared endpoint.
-async fn answer_hop(connection: &Connection, node: &Node) -> Result<(), String> {
-    let peer = connection.remote_id();
-    let (mut send, mut recv) = tokio::time::timeout(HOP_TIMEOUT, connection.accept_bi())
-        .await
-        .map_err(|_| "no stream opened in time".to_string())?
-        .map_err(|e| format!("accept stream: {e}"))?;
-    let bytes = tokio::time::timeout(HOP_TIMEOUT, recv.read_to_end(MAX_HOP_BYTES))
-        .await
-        .map_err(|_| "request not received in time".to_string())?
-        .map_err(|e| format!("read request: {e}"))?;
-    let response = match serde_json::from_slice::<Request>(&bytes) {
-        Ok(request) => node.handle(request, peer).await,
-        Err(error) => Response::Error(format!("malformed request: {error}")),
-    };
-    let bytes = serde_json::to_vec(&response).map_err(|e| format!("encode response: {e}"))?;
-    send.write_all(&bytes)
-        .await
-        .map_err(|e| format!("send response: {e}"))?;
-    let _ = send.finish();
-    // Dropping the connection before the peer read everything would reset
-    // the stream; wait for it to close its side.
-    connection.closed().await;
-    Ok(())
 }
 
 /// Ask the client for an invoice of `sats` to pay it: the answer comes to
