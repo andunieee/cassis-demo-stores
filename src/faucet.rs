@@ -1,7 +1,7 @@
 //! The faucet: anyone asks it for sats, it asks their wallet for an
 //! invoice with an `invoicerequest` and pays it from this node. Wallets
 //! are told apart by the key of the payee of the invoices they send, and
-//! each may take a limited sum in all.
+//! each may take a limited sum every 24 hours.
 
 use crate::cop::{pay_invoice, request_invoice, Flow, Icon, Out, Service, Sessions};
 use crate::history::{Deed, History, Log};
@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use cassis_core::{unix_now, Invoice};
 use hypereffect::vtree::{self, button, card, column, input, notice, row, text};
 use hypereffect::{json, Action, Handler};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -20,16 +21,33 @@ use tracing::{info, warn};
 pub struct Limits {
     /// The most a single request may ask for.
     pub request_sats: u64,
-    /// The most a wallet may take in all.
+    /// The most a wallet may take in a [`WINDOW`].
     pub wallet_sats: u64,
+}
+
+/// How long a wallet's limit lasts, in seconds, from when it first takes.
+const WINDOW: u64 = 24 * 60 * 60;
+
+/// What a wallet took in its current window.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct Taken {
+    sats: u64,
+    /// When the window started, in unix seconds.
+    since: u64,
+}
+
+impl Taken {
+    fn expired(&self, now: u64) -> bool {
+        now >= self.since + WINDOW
+    }
 }
 
 pub struct Faucet {
     node: cassis_wallet::Node,
     path: PathBuf,
     limits: Limits,
-    /// Sats taken so far, by the key of the wallet.
-    taken: Mutex<BTreeMap<String, u64>>,
+    /// Sats taken in the current window, by the key of the wallet.
+    taken: Mutex<BTreeMap<String, Taken>>,
     changed: broadcast::Sender<()>,
     sessions: Sessions<State>,
 }
@@ -42,7 +60,15 @@ impl Faucet {
         history: History,
     ) -> Result<Arc<Self>, String> {
         let taken = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?,
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(taken) => taken,
+                // Before windows, only the sats were saved: start them now.
+                Err(_) => serde_json::from_slice::<BTreeMap<String, u64>>(&bytes)
+                    .map_err(|e| format!("{}: {e}", path.display()))?
+                    .into_iter()
+                    .map(|(wallet, sats)| (wallet, Taken { sats, since: unix_now() }))
+                    .collect(),
+            },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             Err(error) => return Err(format!("read {}: {error}", path.display())),
         };
@@ -61,9 +87,16 @@ impl Faucet {
         self.changed.subscribe()
     }
 
-    /// Every wallet that took anything, and how much, the biggest first.
+    /// Every wallet that took anything in its current window, and how much,
+    /// the biggest first.
     pub fn wallets(&self) -> Vec<(String, u64)> {
-        let mut wallets: Vec<_> = self.taken().iter().map(|(k, v)| (k.clone(), *v)).collect();
+        let now = unix_now();
+        let mut wallets: Vec<_> = self
+            .taken()
+            .iter()
+            .filter(|(_, t)| !t.expired(now))
+            .map(|(k, t)| (k.clone(), t.sats))
+            .collect();
         wallets.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         wallets
     }
@@ -80,21 +113,26 @@ impl Faucet {
         self.change(BTreeMap::clear);
     }
 
-    fn taken(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, u64>> {
+    fn taken(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Taken>> {
         self.taken.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Count `sats` as taken by `wallet`, if that stays within its limit.
-    /// Otherwise how much it may still take.
-    fn reserve(&self, wallet: &str, sats: u64) -> Result<(), u64> {
-        let mut result = Ok(());
+    /// Count `sats` as taken by `wallet`, if that stays within its limit,
+    /// and how much it may still take in its window. Otherwise how much it
+    /// may still take and in how many seconds its window ends.
+    fn reserve(&self, wallet: &str, sats: u64) -> Result<u64, (u64, u64)> {
+        let now = unix_now();
+        let mut result = Ok(0);
         self.change(|taken| {
-            let so_far = taken.get(wallet).copied().unwrap_or(0);
-            match so_far + sats <= self.limits.wallet_sats {
+            taken.retain(|_, t| !t.expired(now));
+            let so_far = taken.get(wallet).copied().unwrap_or(Taken { sats: 0, since: now });
+            let left = self.limits.wallet_sats.saturating_sub(so_far.sats);
+            match sats <= left {
                 true => {
-                    taken.insert(wallet.to_string(), so_far + sats);
+                    taken.insert(wallet.to_string(), Taken { sats: so_far.sats + sats, ..so_far });
+                    result = Ok(left - sats);
                 }
-                false => result = Err(self.limits.wallet_sats.saturating_sub(so_far)),
+                false => result = Err((left, so_far.since + WINDOW - now)),
             }
         });
         result
@@ -104,15 +142,15 @@ impl Faucet {
     fn release(&self, wallet: &str, sats: u64) {
         self.change(|taken| {
             if let Some(so_far) = taken.get_mut(wallet) {
-                *so_far = so_far.saturating_sub(sats);
-                if *so_far == 0 {
+                so_far.sats = so_far.sats.saturating_sub(sats);
+                if so_far.sats == 0 {
                     taken.remove(wallet);
                 }
             }
         });
     }
 
-    fn change(&self, change: impl FnOnce(&mut BTreeMap<String, u64>)) {
+    fn change(&self, change: impl FnOnce(&mut BTreeMap<String, Taken>)) {
         let mut taken = self.taken();
         change(&mut taken);
         let json = serde_json::to_vec(&*taken).expect("serialize what was taken");
@@ -299,11 +337,15 @@ impl Flow for FaucetFlow {
             return self.fail("Invoice expires too soon.").await;
         }
         let wallet = invoice.receiver.payee().to_string();
-        if let Err(left) = self.service.reserve(&wallet, sats) {
-            return self
-                .fail(format!("{left} sat(s) remaining for this wallet."))
-                .await;
-        }
+        let left = match self.service.reserve(&wallet, sats) {
+            Ok(left) => left,
+            Err((left, ends)) => {
+                let hours = ends.div_ceil(60 * 60);
+                return self
+                    .fail(format!("{left} sat(s) remaining for this wallet, more in {hours}h."))
+                    .await;
+            }
+        };
         self.set(Status::Sending);
         self.redraw().await?;
         info!("faucet: paying {sats} sats to {}", short(&wallet));
@@ -311,8 +353,6 @@ impl Flow for FaucetFlow {
         match paid {
             Ok(()) => {
                 self.log.record(sats, Deed::Received);
-                let taken = self.service.taken().get(&wallet).copied().unwrap_or(sats);
-                let left = self.service.limits.wallet_sats.saturating_sub(taken);
                 self.set(Status::Paid(format!("Sent {sats} sats ({left} left).")));
             }
             Err(error) => {
@@ -339,7 +379,7 @@ fn page(limits: Limits, status: &Status, history: Option<vtree::Node>) -> vtree:
             column("heading").gap("none").children([
                 text("title").variant("h1").text("Faucet"),
                 text("subtitle").variant("caption").text(format!(
-                    "Free test sats: up to {} a request, {} per wallet",
+                    "Free test sats: up to {} a request, {} per wallet every 24h",
                     limits.request_sats, limits.wallet_sats
                 )),
             ]),

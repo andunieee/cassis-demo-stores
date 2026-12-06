@@ -42,8 +42,8 @@ struct Cli {
     /// The most sats the faucet gives in one request.
     #[arg(long, value_name = "SATS", default_value_t = 500)]
     faucet_request: u64,
-    /// The most sats the faucet gives one wallet in all.
-    #[arg(long, value_name = "SATS", default_value_t = 1000)]
+    /// The most sats the faucet gives one wallet in 24 hours.
+    #[arg(long, value_name = "SATS", default_value_t = 2000)]
     faucet_wallet: u64,
 }
 
@@ -152,7 +152,7 @@ async fn run(cli: Cli) -> Result<(), String> {
     let mut stores = HashMap::new();
     let mut listings = Vec::new();
     for (slug, service) in services {
-        let uri = cop::uri(&store_endpoint, slug, service.name());
+        let uri = cop::uri(&store_endpoint, slug);
         println!("{}: {uri}", service.name());
         listings.push(web::Listing {
             slug,

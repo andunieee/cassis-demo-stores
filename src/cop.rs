@@ -219,12 +219,12 @@ pub async fn bind_many(secret: [u8; 32], alpns: &[&[u8]]) -> Result<Endpoint, St
 }
 
 /// The `cop://` URI of the service `store` on `endpoint`.
-pub fn uri(endpoint: &Endpoint, store: &str, name: &str) -> String {
+pub fn uri(endpoint: &Endpoint, store: &str) -> String {
     let mut uri = format!("cop://{}", endpoint.id());
     if let Some(relay) = endpoint.addr().relay_urls().next() {
         uri.push_str(&format!("?_relay={}", encode(&relay.to_string())));
     }
-    uri.push_str(&format!("#store={}&name={}", encode(store), encode(name)));
+    uri.push_str(&format!("#store={}", encode(store)));
     uri
 }
 
