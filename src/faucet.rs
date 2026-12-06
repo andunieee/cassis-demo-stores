@@ -277,6 +277,13 @@ impl FaucetFlow {
         self.redraw().await
     }
 
+    /// Refuse to pay an invoice the wallet sent, logging why.
+    async fn refuse(&self, reason: impl Into<String>) -> Result<(), String> {
+        let reason = reason.into();
+        warn!("faucet: not paying an invoice: {reason}");
+        self.fail(reason).await
+    }
+
     async fn redraw(&self) -> Result<(), String> {
         let page = page(self.service.limits, &self.state().status, self.log.card());
         self.out.redraw(page).await
@@ -325,16 +332,16 @@ impl Flow for FaucetFlow {
         };
         let invoice: Invoice = match serde_json::from_value(invoice) {
             Ok(invoice) => invoice,
-            Err(error) => return self.fail(format!("Invalid invoice: {error}")).await,
+            Err(error) => return self.refuse(format!("Invalid invoice: {error}")).await,
         };
         if let Err(error) = invoice.verify() {
-            return self.fail(format!("Invalid invoice: {error}")).await;
+            return self.refuse(format!("Invalid invoice: {error}")).await;
         }
         if invoice.body.amount_msat != sats * 1000 {
-            return self.fail("Invoice amount does not match.").await;
+            return self.refuse("Invoice amount does not match.").await;
         }
         if invoice.body.expires_at <= unix_now() + 30 {
-            return self.fail("Invoice expires too soon.").await;
+            return self.refuse("Invoice expires too soon.").await;
         }
         let wallet = invoice.receiver.payee().to_string();
         let left = match self.service.reserve(&wallet, sats) {
@@ -342,7 +349,7 @@ impl Flow for FaucetFlow {
             Err((left, ends)) => {
                 let hours = ends.div_ceil(60 * 60);
                 return self
-                    .fail(format!("{left} sat(s) remaining for this wallet, more in {hours}h."))
+                    .refuse(format!("{left} sat(s) remaining for this wallet, more in {hours}h."))
                     .await;
             }
         };
