@@ -1,11 +1,15 @@
 //! The pixel wall: a small image everyone paints on. A payer picks pixels
 //! by column and row and a color, then pays [`PIXEL_SATS`] for each one.
 
-use crate::cop::{min_invoice_sats, request_payment, unpayable, Flow, Icon, Out, Service, Sessions};
+use crate::cop::{
+    min_invoice_sats, request_payment, unpayable, Flow, Icon, Out, Service, Sessions,
+};
 use crate::history::{Deed, History, Log};
 use async_trait::async_trait;
 use base64::Engine;
-use hypereffect::vtree::{self, badge, button, card, column, image, input, list, notice, row, select, text};
+use hypereffect::vtree::{
+    self, badge, button, card, column, image, input, list, notice, row, select, text,
+};
 use hypereffect::{json, Action, Handler};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -98,7 +102,11 @@ pub struct Pixels {
 }
 
 impl Pixels {
-    pub fn new(node: cassis_wallet::Node, path: PathBuf, history: History) -> Result<Arc<Self>, String> {
+    pub fn new(
+        node: cassis_wallet::Node,
+        path: PathBuf,
+        history: History,
+    ) -> Result<Arc<Self>, String> {
         let canvas = match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice::<Canvas>(&bytes)
                 .ok()
@@ -142,12 +150,19 @@ impl Pixels {
     /// How many pixels are not blank.
     pub fn painted(&self) -> usize {
         let canvas = self.canvas.lock().unwrap_or_else(|e| e.into_inner());
-        canvas.pixels.iter().filter(|pixel| **pixel != BLANK).count()
+        canvas
+            .pixels
+            .iter()
+            .filter(|pixel| **pixel != BLANK)
+            .count()
     }
 
     /// The picture as a PNG data URI.
     pub fn image(&self) -> String {
-        self.canvas.lock().unwrap_or_else(|e| e.into_inner()).data_uri()
+        self.canvas
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .data_uri()
     }
 
     fn change(&self, change: impl FnOnce(&mut Canvas)) {
@@ -157,7 +172,9 @@ impl Pixels {
         // Save while the lock is still held, so concurrent changes cannot
         // write their snapshots out of order through the same temp file.
         let tmp = self.path.with_extension("tmp");
-        if let Err(error) = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &self.path)) {
+        if let Err(error) =
+            std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &self.path))
+        {
             tracing::error!("save {}: {error}", self.path.display());
         }
         drop(canvas);
@@ -194,7 +211,10 @@ impl Service for Pixels {
     }
 
     fn preview(&self) -> String {
-        format!("<img class=\"canvas\" src=\"{}\" alt=\"The pixel wall\">", self.image())
+        format!(
+            "<img class=\"canvas\" src=\"{}\" alt=\"The pixel wall\">",
+            self.image()
+        )
     }
 
     async fn open(
@@ -220,7 +240,10 @@ impl Service for Pixels {
         let watcher = flow.clone();
         out.spawn(async move {
             // A lagged receiver missed some changes, and still wants the latest.
-            while !matches!(changed.recv().await, Err(broadcast::error::RecvError::Closed)) {
+            while !matches!(
+                changed.recv().await,
+                Err(broadcast::error::RecvError::Closed)
+            ) {
                 if watcher.redraw().await.is_err() {
                     return;
                 }
@@ -277,11 +300,16 @@ impl PixelFlow {
     }
 
     fn pick(&self, action: &Action) -> Result<Pixel, String> {
-        let col = position(action.signal("paint.col"), WIDTH)
-            .ok_or(format!("Column: 1 to {WIDTH}."))?;
-        let row = position(action.signal("paint.row"), HEIGHT)
-            .ok_or(format!("Row: 1 to {HEIGHT}."))?;
-        let signal = |path| action.signal(path).and_then(|v| v.as_str()).unwrap_or_default();
+        let col =
+            position(action.signal("paint.col"), WIDTH).ok_or(format!("Column: 1 to {WIDTH}."))?;
+        let row =
+            position(action.signal("paint.row"), HEIGHT).ok_or(format!("Row: 1 to {HEIGHT}."))?;
+        let signal = |path| {
+            action
+                .signal(path)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+        };
         let custom = signal("paint.custom");
         let color = if custom.trim().is_empty() {
             parse_color(signal("paint.color"))
@@ -317,39 +345,59 @@ impl Flow for PixelFlow {
                 let col = position(payload.map(|p| &p["col"]), WIDTH);
                 let row = position(payload.map(|p| &p["row"]), HEIGHT);
                 self.update(|cart| {
-                    cart.pixels.retain(|p| (Some(p.col), Some(p.row)) != (col, row));
+                    cart.pixels
+                        .retain(|p| (Some(p.col), Some(p.row)) != (col, row));
                 });
             }
             "clear" => self.update(|cart| *cart = Cart::default()),
             "pay" => {
-                let pixels = self.cart.lock().unwrap_or_else(|e| e.into_inner()).pixels.clone();
+                let pixels = self
+                    .cart
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .pixels
+                    .clone();
                 if pixels.is_empty() {
                     return Ok(());
                 }
                 let sats = PIXEL_SATS * pixels.len() as u64;
                 let description = format!("{} pixel(s) on the pixel wall", pixels.len());
-                let flow = (self.service.clone(), self.out.clone(), self.cart.clone(), self.log.clone());
-                request_payment(&self.service.node, &self.out, sats, description, async move {
-                    let (service, out, cart, log) = flow;
-                    log.record(
-                        sats,
-                        Deed::Painted {
-                            pixels: pixels.iter().map(|p| (p.col as u32, p.row as u32, p.color)).collect(),
-                        },
-                    );
-                    let flow = PixelFlow {
-                        service: service.clone(),
-                        out,
-                        cart,
-                        log,
-                    };
-                    flow.update(|cart| {
-                        cart.pixels.retain(|p| !pixels.contains(p));
-                        cart.paid = Some(format!("{} pixel(s) painted.", pixels.len()));
-                    });
-                    service.paint(&pixels);
-                    info!("{} pixel(s) painted", pixels.len());
-                })
+                let flow = (
+                    self.service.clone(),
+                    self.out.clone(),
+                    self.cart.clone(),
+                    self.log.clone(),
+                );
+                request_payment(
+                    &self.service.node,
+                    &self.out,
+                    sats,
+                    description,
+                    async move {
+                        let (service, out, cart, log) = flow;
+                        log.record(
+                            sats,
+                            Deed::Painted {
+                                pixels: pixels
+                                    .iter()
+                                    .map(|p| (p.col as u32, p.row as u32, p.color))
+                                    .collect(),
+                            },
+                        );
+                        let flow = PixelFlow {
+                            service: service.clone(),
+                            out,
+                            cart,
+                            log,
+                        };
+                        flow.update(|cart| {
+                            cart.pixels.retain(|p| !pixels.contains(p));
+                            cart.paid = Some(format!("{} pixel(s) painted.", pixels.len()));
+                        });
+                        service.paint(&pixels);
+                        info!("{} pixel(s) painted", pixels.len());
+                    },
+                )
                 .await?;
                 return Ok(());
             }
@@ -390,10 +438,12 @@ fn page(canvas: &str, cart: &Cart, min: Option<u64>, history: Option<vtree::Node
                             .bind("paint.row"),
                     ]),
                     row("colors").wrap(true).align("end").children([
-                        select("color")
-                            .label("Color")
-                            .bind("paint.color")
-                            .options(PALETTE.iter().map(|(name, value)| json!({"value": value, "label": name})).collect::<Vec<_>>()),
+                        select("color").label("Color").bind("paint.color").options(
+                            PALETTE
+                                .iter()
+                                .map(|(name, value)| json!({"value": value, "label": name}))
+                                .collect::<Vec<_>>(),
+                        ),
                         input("custom")
                             .label("or hex")
                             .placeholder("#ff00ff")
@@ -401,42 +451,60 @@ fn page(canvas: &str, cart: &Cart, min: Option<u64>, history: Option<vtree::Node
                         button("add").label("Add").on_press(Handler::action("add")),
                     ]),
                 ])
-                .children(cart.error.as_ref().map(|error| notice("error").variant("failure").text(error.as_str()))),
+                .children(
+                    cart.error
+                        .as_ref()
+                        .map(|error| notice("error").variant("failure").text(error.as_str())),
+                ),
             card("cart")
                 .title(format!("Picked ({})", pixels.len()))
-                .child(
-                    list("cart-list").empty("No pixels picked yet.").children(pixels.iter().map(|p| {
-                        row(format!("pixel-{}-{}", p.col, p.row)).justify("between").children([
-                            row(format!("pixel-{}-{}-what", p.col, p.row)).gap("small").children([
-                                badge(format!("pixel-{}-{}-color", p.col, p.row)).text(hex(p.color)),
-                                text(format!("pixel-{}-{}-text", p.col, p.row))
-                                    .text(format!("column {}, row {}", p.col, p.row)),
-                            ]),
-                            button(format!("pixel-{}-{}-remove", p.col, p.row))
-                                .variant("plain")
-                                .label("Remove")
-                                .on_press(Handler::action("remove").payload(json!({"col": p.col, "row": p.row}))),
-                        ])
-                    })),
+                .child(list("cart-list").empty("No pixels picked yet.").children(
+                    pixels.iter().map(|p| {
+                        row(format!("pixel-{}-{}", p.col, p.row))
+                            .justify("between")
+                            .children([
+                                row(format!("pixel-{}-{}-what", p.col, p.row))
+                                    .gap("small")
+                                    .children([
+                                        badge(format!("pixel-{}-{}-color", p.col, p.row))
+                                            .text(hex(p.color)),
+                                        text(format!("pixel-{}-{}-text", p.col, p.row))
+                                            .text(format!("column {}, row {}", p.col, p.row)),
+                                    ]),
+                                button(format!("pixel-{}-{}-remove", p.col, p.row))
+                                    .variant("plain")
+                                    .label("Remove")
+                                    .on_press(
+                                        Handler::action("remove")
+                                            .payload(json!({"col": p.col, "row": p.row})),
+                                    ),
+                            ])
+                    }),
+                ))
+                .children(
+                    cart.paid
+                        .as_ref()
+                        .map(|paid| notice("paid").variant("success").text(paid.as_str())),
                 )
-                .children(cart.paid.as_ref().map(|paid| notice("paid").variant("success").text(paid.as_str())))
                 .children(
                     unpayable
                         .as_ref()
                         .map(|why| text("pay-hint").variant("caption").text(why.as_str())),
                 )
-                .child(row("buttons").justify("end").children([
-                    button("clear")
-                        .variant("plain")
-                        .label("Clear")
-                        .disabled(pixels.is_empty())
-                        .on_press(Handler::action("clear")),
-                    button("pay")
-                        .variant("primary")
-                        .label(format!("Pay {sats} sats"))
-                        .disabled(pixels.is_empty() || unpayable.is_some())
-                        .on_press(Handler::action("pay")),
-                ])),
+                .child(
+                    row("buttons").justify("end").children([
+                        button("clear")
+                            .variant("plain")
+                            .label("Clear")
+                            .disabled(pixels.is_empty())
+                            .on_press(Handler::action("clear")),
+                        button("pay")
+                            .variant("primary")
+                            .label(format!("Pay {sats} sats"))
+                            .disabled(pixels.is_empty() || unpayable.is_some())
+                            .on_press(Handler::action("pay")),
+                    ]),
+                ),
         ])
         .children(history)
 }

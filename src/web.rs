@@ -2,12 +2,12 @@
 //! its own that publishes its `cop://` URI in a `link rel="cassis-order"`,
 //! so a wallet can be pointed at a web address instead of a QR code.
 
+use crate::cop::Service;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Html;
 use axum::routing::get;
 use axum::Router;
-use crate::cop::Service;
 use std::sync::Arc;
 
 pub struct Listing {
@@ -51,12 +51,16 @@ fn document(head: &str, body: &str) -> Html<String> {
 
 fn qr(uri: &str) -> String {
     qrcode::QrCode::new(uri)
-        .map(|code| code.render::<qrcode::render::svg::Color>().quiet_zone(true).build())
+        .map(|code| {
+            code.render::<qrcode::render::svg::Color>()
+                .quiet_zone(true)
+                .build()
+        })
         .unwrap_or_default()
 }
 
 async fn index(State(listings): State<Arc<Vec<Listing>>>) -> Html<String> {
-    let mut body = String::from("<h1>Cassis demo stores</h1>");
+    let mut body = String::from("<h1>cassis_demo_stores</h1>");
     for listing in listings.iter() {
         body.push_str(&format!(
             "<div class=\"card\"><h2 class=\"titled\"><img class=\"icon\" src=\"{icon}\" alt=\"\">{name}</h2><p>{description}</p>\

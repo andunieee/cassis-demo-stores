@@ -66,7 +66,15 @@ impl Faucet {
                 Err(_) => serde_json::from_slice::<BTreeMap<String, u64>>(&bytes)
                     .map_err(|e| format!("{}: {e}", path.display()))?
                     .into_iter()
-                    .map(|(wallet, sats)| (wallet, Taken { sats, since: unix_now() }))
+                    .map(|(wallet, sats)| {
+                        (
+                            wallet,
+                            Taken {
+                                sats,
+                                since: unix_now(),
+                            },
+                        )
+                    })
                     .collect(),
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
@@ -125,11 +133,20 @@ impl Faucet {
         let mut result = Ok(0);
         self.change(|taken| {
             taken.retain(|_, t| !t.expired(now));
-            let so_far = taken.get(wallet).copied().unwrap_or(Taken { sats: 0, since: now });
+            let so_far = taken.get(wallet).copied().unwrap_or(Taken {
+                sats: 0,
+                since: now,
+            });
             let left = self.limits.wallet_sats.saturating_sub(so_far.sats);
             match sats <= left {
                 true => {
-                    taken.insert(wallet.to_string(), Taken { sats: so_far.sats + sats, ..so_far });
+                    taken.insert(
+                        wallet.to_string(),
+                        Taken {
+                            sats: so_far.sats + sats,
+                            ..so_far
+                        },
+                    );
                     result = Ok(left - sats);
                 }
                 false => result = Err((left, so_far.since + WINDOW - now)),
@@ -157,7 +174,9 @@ impl Faucet {
         // Save while the lock is still held, so concurrent changes cannot
         // write their snapshots out of order through the same temp file.
         let tmp = self.path.with_extension("tmp");
-        if let Err(error) = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &self.path)) {
+        if let Err(error) =
+            std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &self.path))
+        {
             tracing::error!("save {}: {error}", self.path.display());
         }
         drop(taken);
@@ -301,7 +320,8 @@ impl Flow for FaucetFlow {
                     Some(hypereffect::Value::Number(number)) => number.as_u64(),
                     _ => None,
                 };
-                let Some(sats) = sats.filter(|sats| (1..=limits.request_sats).contains(sats)) else {
+                let Some(sats) = sats.filter(|sats| (1..=limits.request_sats).contains(sats))
+                else {
                     return self
                         .fail(format!("1 to {} sats.", limits.request_sats))
                         .await;
@@ -349,7 +369,9 @@ impl Flow for FaucetFlow {
             Err((left, ends)) => {
                 let hours = ends.div_ceil(60 * 60);
                 return self
-                    .refuse(format!("{left} sat(s) remaining for this wallet, more in {hours}h."))
+                    .refuse(format!(
+                        "{left} sat(s) remaining for this wallet, more in {hours}h."
+                    ))
                     .await;
             }
         };
@@ -403,7 +425,9 @@ fn page(limits: Limits, status: &Status, history: Option<vtree::Node>) -> vtree:
                             .on_press(Handler::action("request")),
                     ]),
                 )
-                .children(status.map(|(variant, text)| notice("status").variant(variant).text(text))),
+                .children(
+                    status.map(|(variant, text)| notice("status").variant(variant).text(text)),
+                ),
         ])
         .children(history)
 }

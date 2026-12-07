@@ -15,8 +15,8 @@ mod pizzeria;
 mod web;
 
 use cassis_wallet::{Home, Node, NodeConfig};
-use hyperb_cassis_wallet::{ConfigFile, WalletAdmin};
 use clap::Parser;
+use hyperb_cassis_wallet::{ConfigFile, WalletAdmin};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -31,7 +31,12 @@ struct Cli {
     /// Wallet home directory, which holds the config and the wallet data.
     /// Networks are added in the admin interface, or with `cassis-wallet
     /// enable`.
-    #[arg(long, value_name = "DIR", env = "CASSIS_HOME", default_value = "./cassis_wallet")]
+    #[arg(
+        long,
+        value_name = "DIR",
+        env = "CASSIS_HOME",
+        default_value = "./cassis_wallet"
+    )]
     home: PathBuf,
     /// Where the stores keep what they sell.
     #[arg(long, value_name = "DIR", default_value = "data")]
@@ -80,7 +85,9 @@ async fn run(cli: Cli) -> Result<(), String> {
     )
     .await?;
     if networks.is_empty() {
-        warn!("no networks are open: add one in the admin interface, or see `cassis-wallet enable`");
+        warn!(
+            "no networks are open: add one in the admin interface, or see `cassis-wallet enable`"
+        );
     }
     let node = Node::start(
         NodeConfig {
@@ -100,7 +107,8 @@ async fn run(cli: Cli) -> Result<(), String> {
         node: node.clone(),
         changed: networks_changed.clone(),
     }));
-    std::fs::create_dir_all(&cli.data).map_err(|e| format!("create {}: {e}", cli.data.display()))?;
+    std::fs::create_dir_all(&cli.data)
+        .map_err(|e| format!("create {}: {e}", cli.data.display()))?;
 
     let history = history::History::open(&cli.data.join("sessions.redb"))?;
     let pixels = pixels::Pixels::new(node.clone(), cli.data.join("pixels.json"), history.clone())?;
@@ -114,7 +122,8 @@ async fn run(cli: Cli) -> Result<(), String> {
         history.clone(),
     )?;
     let casino = casino::Casino::new(node.clone(), cli.data.join("casino.json"), history.clone())?;
-    let compute = compute::Compute::new(node.clone(), cli.data.join("compute.json"), history.clone())?;
+    let compute =
+        compute::Compute::new(node.clone(), cli.data.join("compute.json"), history.clone())?;
     let chat = chat::Chat::new(node.clone(), cli.data.join("chat.json"), history.clone())?;
     let pizzeria = pizzeria::Pizzeria::new(node.clone(), cli.data.join("pizzeria.json"), history)?;
     let admin_stores = admin::Stores {
@@ -127,9 +136,18 @@ async fn run(cli: Cli) -> Result<(), String> {
     };
     // The pay buttons follow the networks that are open.
     let mut networks = networks_changed.subscribe();
-    let stores = (pixels.clone(), casino.clone(), compute.clone(), chat.clone(), pizzeria.clone());
+    let stores = (
+        pixels.clone(),
+        casino.clone(),
+        compute.clone(),
+        chat.clone(),
+        pizzeria.clone(),
+    );
     tokio::spawn(async move {
-        while !matches!(networks.recv().await, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
+        while !matches!(
+            networks.recv().await,
+            Err(tokio::sync::broadcast::error::RecvError::Closed)
+        ) {
             stores.0.refresh();
             stores.1.refresh();
             stores.2.refresh();
@@ -138,12 +156,12 @@ async fn run(cli: Cli) -> Result<(), String> {
         }
     });
     let services: [(&str, Arc<dyn cop::Service>); 6] = [
-        ("pixels", pixels),
-        ("faucet", faucet),
-        ("casino", casino),
-        ("compute", compute),
         ("chat", chat),
+        ("faucet", faucet),
         ("pizzeria", pizzeria),
+        ("compute", compute),
+        ("pixels", pixels),
+        ("casino", casino),
     ];
     // One endpoint, the node's receiver identity, carries every store and
     // the node's payments. The URI's `store` parameter tells the flows

@@ -3,7 +3,9 @@
 //! operation it carries out, with `=` or by chaining operators, costs
 //! [`CREDITS_PER_CALCULATION`]. Balances are kept by session token.
 
-use crate::cop::{min_invoice_sats, request_payment, unpayable, Flow, Icon, Out, Service, Sessions};
+use crate::cop::{
+    min_invoice_sats, request_payment, unpayable, Flow, Icon, Out, Service, Sessions,
+};
 use crate::history::{Deed, History, Log};
 use async_trait::async_trait;
 use hypereffect::vtree::{self, button, card, column, input, notice, row, text};
@@ -42,9 +44,15 @@ pub struct Compute {
 }
 
 impl Compute {
-    pub fn new(node: cassis_wallet::Node, path: PathBuf, history: History) -> Result<Arc<Self>, String> {
+    pub fn new(
+        node: cassis_wallet::Node,
+        path: PathBuf,
+        history: History,
+    ) -> Result<Arc<Self>, String> {
         let saved = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?,
+            Ok(bytes) => {
+                serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Saved::default(),
             Err(error) => return Err(format!("read {}: {error}", path.display())),
         };
@@ -75,7 +83,12 @@ impl Compute {
 
     /// The credits of every session that bought any, the most first.
     pub fn balances(&self) -> Vec<(String, u64)> {
-        let mut balances: Vec<_> = self.saved().credits.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        let mut balances: Vec<_> = self
+            .saved()
+            .credits
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
         balances.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         balances
     }
@@ -118,7 +131,9 @@ impl Compute {
         // Save while the lock is still held, so concurrent changes cannot
         // write their snapshots out of order through the same temp file.
         let tmp = self.path.with_extension("tmp");
-        if let Err(error) = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &self.path)) {
+        if let Err(error) =
+            std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &self.path))
+        {
             tracing::error!("save {}: {error}", self.path.display());
         }
         drop(saved);
@@ -180,12 +195,16 @@ impl Service for Compute {
             state,
             log,
         });
-        out.signal(json!({"compute": {"amount": DEFAULT_PURCHASE_SATS}})).await?;
+        out.signal(json!({"compute": {"amount": DEFAULT_PURCHASE_SATS}}))
+            .await?;
         flow.redraw().await?;
         let mut changed = self.changed.subscribe();
         let watcher = flow.clone();
         out.spawn(async move {
-            while !matches!(changed.recv().await, Err(broadcast::error::RecvError::Closed)) {
+            while !matches!(
+                changed.recv().await,
+                Err(broadcast::error::RecvError::Closed)
+            ) {
                 if watcher.redraw().await.is_err() {
                     return;
                 }
@@ -356,7 +375,10 @@ impl Calculator {
 /// significant digits, and in scientific notation when writing it out
 /// would take more digits than that.
 fn format_number(number: Decimal) -> String {
-    let number = number.round_sf(DISPLAY_DIGITS).unwrap_or(number).normalize();
+    let number = number
+        .round_sf(DISPLAY_DIGITS)
+        .unwrap_or(number)
+        .normalize();
     if number.is_zero() {
         // Also -0.
         return "0".into();
@@ -436,7 +458,12 @@ impl ComputeFlow {
         };
         self.set(Status::None);
         self.redraw().await?;
-        let flow = (self.service.clone(), self.token.clone(), self.state.clone(), self.log.clone());
+        let flow = (
+            self.service.clone(),
+            self.token.clone(),
+            self.state.clone(),
+            self.log.clone(),
+        );
         request_payment(
             &self.service.node,
             &self.out,
@@ -465,9 +492,9 @@ impl ComputeFlow {
             Some(Press::Edited) => {}
             Some(Press::Compute(a, op, b)) => match op.apply(a, b) {
                 Err(error) => self.set(Status::Error(error.into())),
-                Ok(_) if !self.service.spend(&self.token) => {
-                    self.set(Status::Error("Out of credits: buy some more to compute.".into()))
-                }
+                Ok(_) if !self.service.spend(&self.token) => self.set(Status::Error(
+                    "Out of credits: buy some more to compute.".into(),
+                )),
                 Ok(result) => self.state().calculator.computed(result, key),
             },
         }
@@ -494,10 +521,30 @@ impl Flow for ComputeFlow {
 
 /// The calculator's keys by row: what each sends, its label and its id.
 const KEYS: [[(&str, &str, &str); 4]; 4] = [
-    [("7", "7", "7"), ("8", "8", "8"), ("9", "9", "9"), ("/", "÷", "div")],
-    [("4", "4", "4"), ("5", "5", "5"), ("6", "6", "6"), ("*", "×", "mul")],
-    [("1", "1", "1"), ("2", "2", "2"), ("3", "3", "3"), ("-", "−", "sub")],
-    [("0", "0", "0"), (".", ".", "dot"), ("=", "=", "eq"), ("+", "+", "add")],
+    [
+        ("7", "7", "7"),
+        ("8", "8", "8"),
+        ("9", "9", "9"),
+        ("/", "÷", "div"),
+    ],
+    [
+        ("4", "4", "4"),
+        ("5", "5", "5"),
+        ("6", "6", "6"),
+        ("*", "×", "mul"),
+    ],
+    [
+        ("1", "1", "1"),
+        ("2", "2", "2"),
+        ("3", "3", "3"),
+        ("-", "−", "sub"),
+    ],
+    [
+        ("0", "0", "0"),
+        (".", ".", "dot"),
+        ("=", "=", "eq"),
+        ("+", "+", "add"),
+    ],
 ];
 
 fn page(credits: u64, calculator: &Calculator, status: &Status, min: Option<u64>) -> vtree::Node {
@@ -518,32 +565,39 @@ fn page(credits: u64, calculator: &Calculator, status: &Status, min: Option<u64>
             .title("Compute")
             .child(
                 column("screen").gap("none").align("end").children([
-                    text("expression").variant("caption").text(calculator.expression()),
+                    text("expression")
+                        .variant("caption")
+                        .text(calculator.expression()),
                     text("display").variant("h1").text(calculator.display()),
                 ]),
             )
             .children(KEYS.iter().enumerate().map(|(i, keys)| {
-                row(format!("keys-{i}")).justify("between").children(keys.iter().map(|(key, label, id)| {
-                    button(format!("key-{id}"))
-                        .variant(match *key {
-                            "=" => "primary",
-                            "+" | "-" | "*" | "/" => "secondary",
-                            _ => "plain",
-                        })
-                        .label(*label)
-                        .on_press(Handler::action("key").payload(*key))
-                }))
+                row(format!("keys-{i}"))
+                    .justify("between")
+                    .children(keys.iter().map(|(key, label, id)| {
+                        button(format!("key-{id}"))
+                            .variant(match *key {
+                                "=" => "primary",
+                                "+" | "-" | "*" | "/" => "secondary",
+                                _ => "plain",
+                            })
+                            .label(*label)
+                            .on_press(Handler::action("key").payload(*key))
+                    }))
             }))
             .child(
-                row("calculator-actions").justify("between").align("center").children([
-                    text("calculator-hint")
-                        .variant("caption")
-                        .text(format!("Each operation uses {CREDITS_PER_CALCULATION} credit.")),
-                    button("key-clear")
-                        .variant("failure")
-                        .label("C")
-                        .on_press(Handler::action("key").payload("C")),
-                ]),
+                row("calculator-actions")
+                    .justify("between")
+                    .align("center")
+                    .children([
+                        text("calculator-hint").variant("caption").text(format!(
+                            "Each operation uses {CREDITS_PER_CALCULATION} credit."
+                        )),
+                        button("key-clear")
+                            .variant("failure")
+                            .label("C")
+                            .on_press(Handler::action("key").payload("C")),
+                    ]),
             )
     });
     let buy = card("buy-card")
@@ -614,7 +668,13 @@ mod tests {
         let mut calculator = Calculator::default();
         assert_eq!(calculator.display(), "0");
         let computed = press_all(&mut calculator, "12+3*2=");
-        assert_eq!(computed, [Press::Compute(12.into(), Op::Add, 3.into()), Press::Compute(15.into(), Op::Mul, 2.into())]);
+        assert_eq!(
+            computed,
+            [
+                Press::Compute(12.into(), Op::Add, 3.into()),
+                Press::Compute(15.into(), Op::Mul, 2.into())
+            ]
+        );
         assert_eq!(calculator.display(), "30");
         // Going on from the result, then starting over with a digit.
         assert_eq!(press_all(&mut calculator, "/4=").len(), 1);
@@ -630,7 +690,10 @@ mod tests {
         assert!(press_all(&mut calculator, ".5.5").is_empty());
         assert_eq!(calculator.display(), "0.55");
         assert_eq!(calculator.press("sqrt"), None);
-        assert_eq!(Op::Div.apply(1.into(), Decimal::ZERO), Err("Cannot divide by zero."));
+        assert_eq!(
+            Op::Div.apply(1.into(), Decimal::ZERO),
+            Err("Cannot divide by zero.")
+        );
     }
 
     #[test]
@@ -656,7 +719,10 @@ mod tests {
         press_all(&mut calculator, "C0.");
         assert_eq!(calculator.operand(), Decimal::ZERO);
         let max = Decimal::MAX.to_string();
-        assert_eq!(Op::Mul.apply(max.parse().unwrap(), 2.into()), Err("Overflow."));
+        assert_eq!(
+            Op::Mul.apply(max.parse().unwrap(), 2.into()),
+            Err("Overflow.")
+        );
     }
 
     #[test]
@@ -665,7 +731,11 @@ mod tests {
         log.record(100, Deed::Credited);
         let mut busy = Calculator::default();
         press_all(&mut busy, "12+");
-        let statuses = [Status::None, Status::Paid("Added 100 credits.".into()), Status::Error("Out of credits".into())];
+        let statuses = [
+            Status::None,
+            Status::Paid("Added 100 credits.".into()),
+            Status::Error("Out of credits".into()),
+        ];
         // vtree panics on an id used twice anywhere in the tree.
         for status in &statuses {
             for min in [None, Some(1), Some(475)] {

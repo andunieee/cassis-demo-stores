@@ -13,7 +13,9 @@ use cassis_wallet::node::DEFAULT_MAX_ROUTES;
 use cassis_wallet::Node;
 use hypereffect::message::{encode_line, parse_line};
 use hypereffect::vtree;
-use hypereffect::{json, Action, Close, LogType, Map, Metadata, RendererMessage, ServerMessage, Value};
+use hypereffect::{
+    json, Action, Close, LogType, Map, Metadata, RendererMessage, ServerMessage, Value,
+};
 use iroh::endpoint::{presets, SendStream};
 use iroh::{Endpoint, SecretKey};
 use std::collections::HashMap;
@@ -54,7 +56,10 @@ impl<T: Default> Sessions<T> {
     /// to. A session the history knows resumes with what was done in it.
     pub fn open(&self, session: String, force_resume: bool) -> Option<(Arc<Mutex<T>>, Log)> {
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
-        if force_resume && !open.contains_key(&session) && !self.history.knows(self.service, &session) {
+        if force_resume
+            && !open.contains_key(&session)
+            && !self.history.knows(self.service, &session)
+        {
             return None;
         }
         let log = self.history.log(self.service, &session);
@@ -194,7 +199,12 @@ impl Out {
     }
 
     pub fn stop(&self) {
-        for task in self.tasks.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+        for task in self
+            .tasks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+        {
             task.abort();
         }
     }
@@ -240,7 +250,11 @@ pub struct Icon {
 impl Icon {
     /// The icon as a `data:` URL of an SVG image.
     pub fn url(&self) -> String {
-        let Icon { top, bottom, shapes } = self;
+        let Icon {
+            top,
+            bottom,
+            shapes,
+        } = self;
         let svg = format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">\
              <defs><linearGradient id=\"tile\" x2=\"0\" y2=\"1\">\
@@ -472,7 +486,11 @@ pub async fn request_payment(
         Err(error) => {
             warn!("create an invoice of {sats} sats: {error}");
             return out
-                .log(hypereffect::Log::new("Could not create the invoice.").detail(error).kind(LogType::Error))
+                .log(
+                    hypereffect::Log::new("Could not create the invoice.")
+                        .detail(error)
+                        .kind(LogType::Error),
+                )
                 .await;
         }
     };
@@ -563,7 +581,10 @@ mod tests {
     #[test]
     fn unpayable_below_the_minimum_or_without_networks() {
         assert!(unpayable(None, 1000).is_some());
-        assert_eq!(unpayable(Some(475), 200), Some("Payments start at 475 sats.".into()));
+        assert_eq!(
+            unpayable(Some(475), 200),
+            Some("Payments start at 475 sats.".into())
+        );
         assert_eq!(unpayable(Some(475), 475), None);
         assert_eq!(unpayable(Some(1), 50), None);
     }

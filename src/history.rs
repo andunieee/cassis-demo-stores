@@ -26,13 +26,22 @@ pub mod schema {
     #[derive(Debug, Clone, PartialEq)]
     pub enum Deed {
         /// Pixels by column, row and color.
-        Painted { pixels: Vec<(u32, u32, [u8; 3])> },
-        Posted { wall: u64, message: String },
-        NewWall { wall: u64 },
+        Painted {
+            pixels: Vec<(u32, u32, [u8; 3])>,
+        },
+        Posted {
+            wall: u64,
+            message: String,
+        },
+        NewWall {
+            wall: u64,
+        },
         /// Sats the faucet sent.
         Received,
         /// A casino ticket, and the prize it won, or 0.
-        Played { won: u64 },
+        Played {
+            won: u64,
+        },
         /// A casino prize that was paid.
         Won,
         /// Compute credits bought, one a sat.
@@ -40,7 +49,9 @@ pub mod schema {
         /// Sats put into a chat balance.
         Deposited,
         /// A virtual pizza ordered, and what was on it.
-        Ordered { pizza: String },
+        Ordered {
+            pizza: String,
+        },
     }
 
     #[entity]
@@ -69,7 +80,9 @@ impl History {
 
     #[cfg(test)]
     pub fn in_memory() -> Self {
-        Self(Arc::new(Db::in_memory().expect("open an in-memory database")))
+        Self(Arc::new(
+            Db::in_memory().expect("open an in-memory database"),
+        ))
     }
 
     fn key(service: &str, token: &str) -> SessionKey {
@@ -146,8 +159,9 @@ impl Log {
     pub fn card(&self) -> Option<vtree::Node> {
         let entries = self.entries();
         (!entries.is_empty()).then(|| {
-            card("history").title("This session").child(list("history-list").children(
-                entries.iter().map(|entry| {
+            card("history")
+                .title("This session")
+                .child(list("history-list").children(entries.iter().map(|entry| {
                     let id = format!("entry-{}", entry.id.0);
                     let sats = match entry.deed {
                         Deed::Received | Deed::Won => badge(format!("{id}-sats"))
@@ -158,12 +172,13 @@ impl Log {
                     row(id.clone()).justify("between").children([
                         column(format!("{id}-what")).gap("none").children([
                             text(format!("{id}-text")).text(entry.deed.describe()),
-                            text(format!("{id}-at")).variant("caption").text(utc(entry.at)),
+                            text(format!("{id}-at"))
+                                .variant("caption")
+                                .text(utc(entry.at)),
                         ]),
                         sats,
                     ])
-                }),
-            ))
+                })))
         })
     }
 }
@@ -234,12 +249,31 @@ mod tests {
         assert!(!history.knows("pixels", "abc"));
         assert!(log.card().is_none());
 
-        log.record(50, Deed::Posted { wall: 1, message: "hi".into() });
+        log.record(
+            50,
+            Deed::Posted {
+                wall: 1,
+                message: "hi".into(),
+            },
+        );
         log.record(200, Deed::NewWall { wall: 2 });
         // Opening it again keeps what it had.
         let again = history.log("wall", "abc");
-        let deeds: Vec<Deed> = again.entries().into_iter().map(|entry| entry.deed).collect();
-        assert_eq!(deeds, [Deed::NewWall { wall: 2 }, Deed::Posted { wall: 1, message: "hi".into() }]);
+        let deeds: Vec<Deed> = again
+            .entries()
+            .into_iter()
+            .map(|entry| entry.deed)
+            .collect();
+        assert_eq!(
+            deeds,
+            [
+                Deed::NewWall { wall: 2 },
+                Deed::Posted {
+                    wall: 1,
+                    message: "hi".into()
+                }
+            ]
+        );
         assert!(history.log("wall", "other").entries().is_empty());
     }
 }

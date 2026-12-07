@@ -3,7 +3,9 @@
 //! key they connect with, and once they have deposited they may pick a
 //! name, which is shown to everyone next to their messages.
 
-use crate::cop::{min_invoice_sats, request_payment, unpayable, Flow, Icon, Out, Service, Sessions};
+use crate::cop::{
+    min_invoice_sats, request_payment, unpayable, Flow, Icon, Out, Service, Sessions,
+};
 use crate::faucet::short;
 use crate::history::{utc, Deed, History, Log};
 use async_trait::async_trait;
@@ -71,13 +73,17 @@ impl Saved {
     /// Name `key` `name`, if it has deposited and no one else goes by it.
     fn rename(&mut self, key: &str, name: &str) -> Result<(), String> {
         let name = name.trim();
-        if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
+        if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control)
+        {
             return Err(format!("A name is 1 to {MAX_NAME} characters."));
         }
-        let taken = self
-            .users
-            .iter()
-            .any(|(other, user)| other != key && user.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(name)));
+        let taken = self.users.iter().any(|(other, user)| {
+            other != key
+                && user
+                    .name
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
+        });
         if taken {
             return Err("Someone else goes by that name.".into());
         }
@@ -96,7 +102,10 @@ impl Saved {
         if text.is_empty() || text.chars().count() > MAX_CHARS {
             return Err(format!("1 to {MAX_CHARS} characters."));
         }
-        let user = self.users.get_mut(key).filter(|user| user.balance >= MESSAGE_SATS);
+        let user = self
+            .users
+            .get_mut(key)
+            .filter(|user| user.balance >= MESSAGE_SATS);
         let Some(user) = user else {
             return Err("No sats left: deposit to keep chatting.".into());
         };
@@ -142,9 +151,15 @@ pub struct Chat {
 }
 
 impl Chat {
-    pub fn new(node: cassis_wallet::Node, path: PathBuf, history: History) -> Result<Arc<Self>, String> {
+    pub fn new(
+        node: cassis_wallet::Node,
+        path: PathBuf,
+        history: History,
+    ) -> Result<Arc<Self>, String> {
         let saved = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?,
+            Ok(bytes) => {
+                serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Saved::default(),
             Err(error) => return Err(format!("read {}: {error}", path.display())),
         };
@@ -198,7 +213,9 @@ impl Chat {
         // settle at once would otherwise race on the temporary file, and
         // the older one could be the last written.
         let tmp = self.path.with_extension("tmp");
-        if let Err(error) = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &self.path)) {
+        if let Err(error) =
+            std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &self.path))
+        {
             tracing::error!("save {}: {error}", self.path.display());
         }
         drop(saved);
@@ -268,12 +285,16 @@ impl Service for Chat {
             state,
             log,
         });
-        out.signal(json!({"chat": {"text": "", "name": name}})).await?;
+        out.signal(json!({"chat": {"text": "", "name": name}}))
+            .await?;
         flow.redraw().await?;
         let mut changed = self.changed.subscribe();
         let watcher = flow.clone();
         out.spawn(async move {
-            while !matches!(changed.recv().await, Err(broadcast::error::RecvError::Closed)) {
+            while !matches!(
+                changed.recv().await,
+                Err(broadcast::error::RecvError::Closed)
+            ) {
                 if watcher.redraw().await.is_err() {
                     return;
                 }
@@ -335,7 +356,12 @@ impl ChatFlow {
     async fn deposit(&self) -> Result<(), String> {
         self.set(Status::None);
         self.redraw().await?;
-        let flow = (self.service.clone(), self.client.clone(), self.state.clone(), self.log.clone());
+        let flow = (
+            self.service.clone(),
+            self.client.clone(),
+            self.state.clone(),
+            self.log.clone(),
+        );
         request_payment(
             &self.service.node,
             &self.out,
@@ -357,8 +383,14 @@ impl ChatFlow {
     }
 
     async fn rename(&self, action: &Action) -> Result<(), String> {
-        let name = action.signal("chat.name").and_then(|name| name.as_str()).unwrap_or_default();
-        let status = match self.service.change(|saved| saved.rename(&self.client, name)) {
+        let name = action
+            .signal("chat.name")
+            .and_then(|name| name.as_str())
+            .unwrap_or_default();
+        let status = match self
+            .service
+            .change(|saved| saved.rename(&self.client, name))
+        {
             Ok(()) => Status::Done("Name saved.".into()),
             Err(error) => Status::Error(error),
         };
@@ -367,7 +399,10 @@ impl ChatFlow {
     }
 
     async fn send(&self, action: &Action) -> Result<(), String> {
-        let text = action.signal("chat.text").and_then(|text| text.as_str()).unwrap_or_default();
+        let text = action
+            .signal("chat.text")
+            .and_then(|text| text.as_str())
+            .unwrap_or_default();
         match self.service.change(|saved| saved.post(&self.client, text)) {
             Ok(()) => {
                 self.set(Status::None);
@@ -572,7 +607,11 @@ mod tests {
         saved.post(ALICE, "hi").unwrap();
         saved.post(BOB, "hello").unwrap();
         let messages = saved.last(SHOWN_MESSAGES);
-        let statuses = [Status::None, Status::Done("Name saved.".into()), Status::Error("No sats left".into())];
+        let statuses = [
+            Status::None,
+            Status::Done("Name saved.".into()),
+            Status::Error("No sats left".into()),
+        ];
         // vtree panics on an id used twice anywhere in the tree.
         for status in &statuses {
             for min in [None, Some(1), Some(600)] {

@@ -44,9 +44,15 @@ pub struct Casino {
 }
 
 impl Casino {
-    pub fn new(node: cassis_wallet::Node, path: PathBuf, history: History) -> Result<Arc<Self>, String> {
+    pub fn new(
+        node: cassis_wallet::Node,
+        path: PathBuf,
+        history: History,
+    ) -> Result<Arc<Self>, String> {
         let saved = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?,
+            Ok(bytes) => {
+                serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Saved::default(),
             Err(error) => return Err(format!("read {}: {error}", path.display())),
         };
@@ -77,7 +83,12 @@ impl Casino {
 
     /// The prizes not paid yet, by session, the biggest first.
     pub fn prizes_owed(&self) -> Vec<(String, u64)> {
-        let mut owed: Vec<_> = self.saved().owed.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        let mut owed: Vec<_> = self
+            .saved()
+            .owed
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
         owed.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         owed
     }
@@ -137,7 +148,9 @@ impl Casino {
         // Save while the lock is still held, so concurrent changes cannot
         // write their snapshots out of order through the same temp file.
         let tmp = self.path.with_extension("tmp");
-        if let Err(error) = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &self.path)) {
+        if let Err(error) =
+            std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &self.path))
+        {
             tracing::error!("save {}: {error}", self.path.display());
         }
         drop(saved);
@@ -219,7 +232,10 @@ impl Service for Casino {
         let mut changed = self.changed.subscribe();
         let watcher = flow.clone();
         out.spawn(async move {
-            while !matches!(changed.recv().await, Err(broadcast::error::RecvError::Closed)) {
+            while !matches!(
+                changed.recv().await,
+                Err(broadcast::error::RecvError::Closed)
+            ) {
                 if watcher.redraw().await.is_err() {
                     return;
                 }
@@ -319,17 +335,26 @@ impl Flow for CasinoFlow {
                     async move {
                         let (service, out, token, state, log) = flow;
                         let prize = service.draw(&token);
-                        log.record(TICKET_SATS, Deed::Played { won: prize.unwrap_or(0) });
+                        log.record(
+                            TICKET_SATS,
+                            Deed::Played {
+                                won: prize.unwrap_or(0),
+                            },
+                        );
                         match prize {
                             Some(sats) => {
                                 info!("casino: a ticket won {sats} sats");
-                                state.lock().unwrap_or_else(|e| e.into_inner()).status = Status::Won(sats);
+                                state.lock().unwrap_or_else(|e| e.into_inner()).status =
+                                    Status::Won(sats);
                                 let owed = service.owed(&token);
                                 if let Err(error) = claim(&out, &state, owed).await {
                                     warn!("casino: ask for a prize invoice: {error}");
                                 }
                             }
-                            None => state.lock().unwrap_or_else(|e| e.into_inner()).status = Status::Lost,
+                            None => {
+                                state.lock().unwrap_or_else(|e| e.into_inner()).status =
+                                    Status::Lost
+                            }
                         }
                         // Draw this flow even if the pot did not change.
                         let _ = service.changed.send(());
@@ -393,25 +418,38 @@ impl Flow for CasinoFlow {
     }
 }
 
-fn page(pot: u64, owed: u64, status: &Status, min: Option<u64>, history: Option<vtree::Node>) -> vtree::Node {
+fn page(
+    pot: u64,
+    owed: u64,
+    status: &Status,
+    min: Option<u64>,
+    history: Option<vtree::Node>,
+) -> vtree::Node {
     let unpayable = unpayable(min, TICKET_SATS);
     // The status is always a notice, so its type stays the same as it changes.
     let status = match status {
         Status::None => None,
         Status::Lost => Some(("info", "No luck this time.".to_string())),
-        Status::Won(sats) => Some(("success", format!("You won {sats} sats! Waiting for invoice…"))),
+        Status::Won(sats) => Some((
+            "success",
+            format!("You won {sats} sats! Waiting for invoice…"),
+        )),
         Status::Sending => Some(("info", "Sending…".to_string())),
         Status::Paid(text) => Some(("success", text.clone())),
         Status::Error(text) => Some(("failure", text.clone())),
     };
     let claim = (owed > 0).then(|| {
-        row("claim-row").justify("between").align("center").wrap(true).children([
-            text("claim-hint").text(format!("{owed} sats are yours.")),
-            button("claim")
-                .variant("primary")
-                .label(format!("Claim {owed} sats"))
-                .on_press(Handler::action("claim")),
-        ])
+        row("claim-row")
+            .justify("between")
+            .align("center")
+            .wrap(true)
+            .children([
+                text("claim-hint").text(format!("{owed} sats are yours.")),
+                button("claim")
+                    .variant("primary")
+                    .label(format!("Claim {owed} sats"))
+                    .on_press(Handler::action("claim")),
+            ])
     });
     column("page")
         .children([

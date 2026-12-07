@@ -624,7 +624,13 @@ impl Pizzeria {
             .orders
             .iter()
             .filter(|(_, orders)| !orders.is_empty())
-            .map(|(key, orders)| (key.clone(), orders.len(), orders.iter().map(|o| o.sats).sum()))
+            .map(|(key, orders)| {
+                (
+                    key.clone(),
+                    orders.len(),
+                    orders.iter().map(|o| o.sats).sum(),
+                )
+            })
             .collect();
         customers.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         customers

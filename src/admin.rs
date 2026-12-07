@@ -19,7 +19,9 @@ use crate::pizzeria::Pizzeria;
 use cassis_core::NetworkId;
 use cassis_wallet::Node;
 use hyperb_cassis_wallet::{Drafts, Host, WalletAdmin};
-use hypereffect::vtree::{self, button, card, column, image, input, list, notice, row, tab, tabs, text};
+use hypereffect::vtree::{
+    self, button, card, column, image, input, list, notice, row, tab, tabs, text,
+};
 use hypereffect::{json, Action, Handler, Metadata, RendererMessage, ServerMessage};
 use iroh::endpoint::{Connection, RecvStream};
 use iroh::Endpoint;
@@ -75,18 +77,32 @@ impl Operators {
             match operator_key(&key) {
                 Ok(key) if !valid.contains(&key) => valid.push(key),
                 Ok(_) => {}
-                Err(error) => warn!("ignoring operator key {key:?} in {}: {error}", path.display()),
+                Err(error) => warn!(
+                    "ignoring operator key {key:?} in {}: {error}",
+                    path.display()
+                ),
             }
         }
-        Ok(Self { path, keys: RwLock::new(valid) })
+        Ok(Self {
+            path,
+            keys: RwLock::new(valid),
+        })
     }
 
     fn any(&self) -> bool {
-        !self.keys.read().unwrap_or_else(|e| e.into_inner()).is_empty()
+        !self
+            .keys
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
     }
 
     fn has(&self, key: &str) -> bool {
-        self.keys.read().unwrap_or_else(|e| e.into_inner()).iter().any(|k| k == key)
+        self.keys
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|k| k == key)
     }
 
     fn list(&self) -> Vec<String> {
@@ -168,7 +184,10 @@ impl Admin {
         // A fresh pairing link at every start: whoever can read the console
         // may let one more key in, paired or not.
         let secret = Sha256::digest(cassis_core::keys::generate_mnemonic());
-        let setup = secret.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let setup = secret
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
         Ok(Arc::new(Self {
             stores,
             wallets,
@@ -182,7 +201,9 @@ impl Admin {
         let address = format!("hyperb://{}/admin", endpoint.id());
         match &*self.setup.lock().unwrap_or_else(|e| e.into_inner()) {
             Some(secret) => {
-                println!("admin: open this in hyperb to pair a key as an operator (it works once):");
+                println!(
+                    "admin: open this in hyperb to pair a key as an operator (it works once):"
+                );
                 println!("{address}#setup={secret}");
             }
             None => println!("admin: {address}"),
@@ -194,7 +215,9 @@ impl Admin {
         let mut setup = self.setup.lock().unwrap_or_else(|e| e.into_inner());
         // Compared as hashes, so the time it takes says nothing about the secret.
         let hash = |text: &str| Sha256::digest(text.as_bytes());
-        let same = setup.as_deref().is_some_and(|expected| hash(expected) == hash(secret));
+        let same = setup
+            .as_deref()
+            .is_some_and(|expected| hash(expected) == hash(secret));
         if !same {
             return Ok(false);
         }
@@ -221,9 +244,15 @@ async fn connect(admin: Arc<Admin>, connection: Connection) {
     let key = connection.remote_id().to_string().to_lowercase();
     // The handshake proved the key. An unpaired key is turned away before it
     // can say anything, unless a pairing link is still waiting to be used.
-    let pairing = admin.setup.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+    let pairing = admin
+        .setup
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some();
     if admin.operators.any() && !admin.operators.has(&key) && !pairing {
-        warn!("the key {key} tried to open the admin interface; pair it or add it to operators.json");
+        warn!(
+            "the key {key} tried to open the admin interface; pair it or add it to operators.json"
+        );
         return connection.close(CLOSE_NOT_ALLOWED.into(), b"this key is not an operator");
     }
     let Ok((send, recv)) = connection.accept_bi().await else {
@@ -240,8 +269,10 @@ async fn connect(admin: Arc<Admin>, connection: Connection) {
             Some(Ok(true)) => result = Some(Ok("Operator paired.".to_string())),
             Some(Err(error)) => result = Some(Err(error)),
             _ => {
-                return connection
-                    .close(CLOSE_NOT_ALLOWED.into(), b"open the pairing link printed by the server");
+                return connection.close(
+                    CLOSE_NOT_ALLOWED.into(),
+                    b"open the pairing link printed by the server",
+                );
             }
         }
     }
@@ -317,7 +348,10 @@ async fn session(
         admin: admin.clone(),
         key,
         out: out.clone(),
-        view: Mutex::new(View { result, ..View::default() }),
+        view: Mutex::new(View {
+            result,
+            ..View::default()
+        }),
     });
     session.redraw().await?;
 
@@ -408,14 +442,19 @@ impl Session {
             "pixels.reset" => self.ask(Wipe::Pixels),
             "faucet.reset" => self.ask(Wipe::Faucet),
             "faucet.forget" => {
-                let wallet = payload.and_then(|p| p["wallet"].as_str()).unwrap_or_default();
+                let wallet = payload
+                    .and_then(|p| p["wallet"].as_str())
+                    .unwrap_or_default();
                 match self.admin.stores.faucet.forget(wallet) {
                     true => Ok(Some(format!("Reset {}.", short(wallet)))),
                     false => Err("Wallet not found.".into()),
                 }
             }
             "operator.add" => {
-                let key = action.signal("operator.key").and_then(|v| v.as_str()).unwrap_or_default();
+                let key = action
+                    .signal("operator.key")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
                 match self.admin.operators.add(key) {
                     Ok(true) => {
                         let key = key.trim().to_lowercase();
@@ -464,26 +503,40 @@ impl Session {
         };
         let mut page = column("page").child(text("title").variant("h1").text("Demo stores admin"));
         match &result {
-            Some(Ok(message)) => page = page.child(notice("result").variant("success").text(message.as_str())),
-            Some(Err(error)) => page = page.child(notice("result").variant("failure").text(error.as_str())),
+            Some(Ok(message)) => {
+                page = page.child(notice("result").variant("success").text(message.as_str()))
+            }
+            Some(Err(error)) => {
+                page = page.child(notice("result").variant("failure").text(error.as_str()))
+            }
             None => {}
         }
-        page.child(tabs("tabs").bind("_tab").children([
-            tab("tab/pixels")
-                .label("Pixel wall")
-                .children(self.pixels_tab(confirm == Some(Wipe::Pixels))),
-            tab("tab/faucet")
-                .label("Faucet")
-                .children(self.faucet_tab(confirm == Some(Wipe::Faucet))),
-            tab("tab/casino").label("Casino").children(self.casino_tab()),
-            tab("tab/compute").label("Compute").children(self.compute_tab()),
-            tab("tab/chat").label("Chat").children(self.chat_tab()),
-            tab("tab/pizzeria").label("Pizzeria").children(self.pizzeria_tab()),
-            tab("tab/wallets")
-                .label("Wallets")
-                .children(self.admin.wallets.view()),
-            tab("tab/operators").label("Operators").children(self.operators_tab()),
-        ]))
+        page.child(
+            tabs("tabs").bind("_tab").children([
+                tab("tab/pixels")
+                    .label("Pixel wall")
+                    .children(self.pixels_tab(confirm == Some(Wipe::Pixels))),
+                tab("tab/faucet")
+                    .label("Faucet")
+                    .children(self.faucet_tab(confirm == Some(Wipe::Faucet))),
+                tab("tab/casino")
+                    .label("Casino")
+                    .children(self.casino_tab()),
+                tab("tab/compute")
+                    .label("Compute")
+                    .children(self.compute_tab()),
+                tab("tab/chat").label("Chat").children(self.chat_tab()),
+                tab("tab/pizzeria")
+                    .label("Pizzeria")
+                    .children(self.pizzeria_tab()),
+                tab("tab/wallets")
+                    .label("Wallets")
+                    .children(self.admin.wallets.view()),
+                tab("tab/operators")
+                    .label("Operators")
+                    .children(self.operators_tab()),
+            ]),
+        )
     }
 
     fn faucet_tab(&self, confirming: bool) -> Vec<vtree::Node> {
@@ -502,7 +555,9 @@ impl Session {
                         button(format!("{id}/forget"))
                             .variant("plain")
                             .label("Reset")
-                            .on_press(Handler::action("faucet.forget").payload(json!({"wallet": wallet}))),
+                            .on_press(
+                                Handler::action("faucet.forget").payload(json!({"wallet": wallet})),
+                            ),
                     ])
                 })),
             wipe("faucet", "Reset faucet", confirming),
@@ -514,13 +569,14 @@ impl Session {
         let (pot, tickets, wins) = casino.totals();
         let owed = casino.prizes_owed();
         vec![
-            text("casino/blurb")
-                .variant("caption")
-                .text(format!("Pot: {pot} sats; {tickets} ticket(s), {wins} win(s)")),
+            text("casino/blurb").variant("caption").text(format!(
+                "Pot: {pot} sats; {tickets} ticket(s), {wins} win(s)"
+            )),
             text("casino/owed-title").variant("h2").text("Prizes owed"),
             balances(
                 "casino/owed",
-                owed.iter().map(|(session, sats)| (short(session), format!("{sats} sats"))),
+                owed.iter()
+                    .map(|(session, sats)| (short(session), format!("{sats} sats"))),
             ),
         ]
     }
@@ -547,13 +603,18 @@ impl Session {
         let chat = &self.admin.stores.chat;
         let users = chat.balances();
         vec![
-            text("chat/blurb")
-                .variant("caption")
-                .text(format!("{} message(s) by {} user(s)", chat.messages(), users.len())),
+            text("chat/blurb").variant("caption").text(format!(
+                "{} message(s) by {} user(s)",
+                chat.messages(),
+                users.len()
+            )),
             balances(
                 "chat/balances",
                 users.iter().map(|(who, balance, deposited)| {
-                    (who.clone(), format!("{balance} sats left of {deposited} deposited"))
+                    (
+                        who.clone(),
+                        format!("{balance} sats left of {deposited} deposited"),
+                    )
                 }),
             ),
         ]
@@ -566,7 +627,9 @@ impl Session {
             text("pizzeria/blurb")
                 .variant("caption")
                 .text(format!("{pizzas} pizza(s) ordered for {sats} sats")),
-            text("pizzeria/pending-title").variant("h2").text("Waiting for delivery"),
+            text("pizzeria/pending-title")
+                .variant("h2")
+                .text("Waiting for delivery"),
             balances(
                 "pizzeria/pending",
                 pizzeria.customers().iter().map(|(key, orders, sats)| {
@@ -593,9 +656,7 @@ impl Session {
         let keys = self.admin.operators.list();
         let rows = keys.iter().map(|key| {
             let id = format!("operator/{key}");
-            let mut row = row(id.clone()).children([
-                text(format!("{id}/key")).text(key.as_str()),
-            ]);
+            let mut row = row(id.clone()).children([text(format!("{id}/key")).text(key.as_str())]);
             if key == &self.key {
                 row = row.child(text(format!("{id}/you")).variant("caption").text("you"));
             } else {
@@ -628,13 +689,15 @@ impl Session {
 
 /// A list of who holds what, from `(who, what)` pairs.
 fn balances(id: &str, rows: impl Iterator<Item = (String, String)>) -> vtree::Node {
-    list(id).empty("None.").children(rows.enumerate().map(|(i, (who, what))| {
-        let id = format!("{id}/{i}");
-        row(id.clone()).justify("between").children([
-            text(format!("{id}/who")).text(who),
-            text(format!("{id}/what")).text(what),
-        ])
-    }))
+    list(id)
+        .empty("None.")
+        .children(rows.enumerate().map(|(i, (who, what))| {
+            let id = format!("{id}/{i}");
+            row(id.clone()).justify("between").children([
+                text(format!("{id}/who")).text(who),
+                text(format!("{id}/what")).text(what),
+            ])
+        }))
 }
 
 /// A button that wipes something, after asking.
