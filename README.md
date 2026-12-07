@@ -1,4 +1,4 @@
-# cassis-demo-stores
+# cassis_demo_stores
 
 Demo storefronts for the [Cassis Order Protocol](https://github.com/andunieee/cassis):
 a pixel board, a wall of numbers, a faucet, a casino, a compute store
