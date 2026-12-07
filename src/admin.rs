@@ -596,7 +596,7 @@ impl Session {
                     .label("Sats")
                     .bind("casino.fund"),
                 row("casino/fund-actions").justify("end").child(
-                    button("casino/fund")
+                    button("casino/fund-add")
                         .variant("primary")
                         .label("Add")
                         .on_press(Handler::action("casino.fund")),
