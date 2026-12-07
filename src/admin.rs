@@ -22,7 +22,7 @@ use hyperb_cassis_wallet::{Drafts, Host, WalletAdmin};
 use hypereffect::vtree::{
     self, button, card, column, image, input, list, notice, row, tab, tabs, text,
 };
-use hypereffect::{json, Action, Handler, Metadata, RendererMessage, ServerMessage};
+use hypereffect::{json, Action, Handler, Metadata, RendererMessage, ServerMessage, Value};
 use iroh::endpoint::{Connection, RecvStream};
 use iroh::Endpoint;
 use sha2::{Digest, Sha256};
@@ -441,6 +441,20 @@ impl Session {
         match action.name.as_str() {
             "pixels.reset" => self.ask(Wipe::Pixels),
             "faucet.reset" => self.ask(Wipe::Faucet),
+            "casino.fund" => {
+                let sats = match action.signal("casino.fund") {
+                    Some(Value::String(text)) => text.trim().parse().ok(),
+                    Some(Value::Number(number)) => number.as_u64(),
+                    _ => None,
+                };
+                match sats.filter(|sats| *sats > 0) {
+                    Some(sats) => {
+                        self.admin.stores.casino.fund(sats);
+                        Ok(Some(format!("Added {sats} sats to the pot.")))
+                    }
+                    None => Err("Enter a number of sats.".into()),
+                }
+            }
             "faucet.forget" => {
                 let wallet = payload
                     .and_then(|p| p["wallet"].as_str())
@@ -566,12 +580,28 @@ impl Session {
 
     fn casino_tab(&self) -> Vec<vtree::Node> {
         let casino = &self.admin.stores.casino;
-        let (pot, tickets, wins) = casino.totals();
+        let (pot, bets, wins) = casino.totals();
         let owed = casino.prizes_owed();
         vec![
-            text("casino/blurb").variant("caption").text(format!(
-                "Pot: {pot} sats; {tickets} ticket(s), {wins} win(s)"
-            )),
+            text("casino/blurb")
+                .variant("caption")
+                .text(format!("Pot: {pot} sats; {bets} bet(s), {wins} win(s)")),
+            card("casino/fund").title("Add to the pot").children([
+                text("casino/fund-hint").variant("caption").text(
+                    "Bets may be up to 49% of the pot, so it needs sats before anyone can play. \
+                     They come from this node's balance as prizes are paid.",
+                ),
+                input("casino/fund-amount")
+                    .variant("number")
+                    .label("Sats")
+                    .bind("casino.fund"),
+                row("casino/fund-actions").justify("end").child(
+                    button("casino/fund")
+                        .variant("primary")
+                        .label("Add")
+                        .on_press(Handler::action("casino.fund")),
+                ),
+            ]),
             text("casino/owed-title").variant("h2").text("Prizes owed"),
             balances(
                 "casino/owed",

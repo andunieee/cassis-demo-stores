@@ -100,6 +100,19 @@ impl History {
             })
     }
 
+    /// The latest `limit` entries of every session of `service`, newest
+    /// first. It reads every entry of every service.
+    pub fn latest(&self, service: &str, limit: usize) -> Vec<Entry> {
+        let mut entries = self.0.entries().all().unwrap_or_else(|e| {
+            error!("read what the sessions of {service} did: {e}");
+            Vec::new()
+        });
+        entries.retain(|entry| entry.session.0 .0 == service);
+        entries.sort_by(|a, b| b.id.cmp(&a.id));
+        entries.truncate(limit);
+        entries
+    }
+
     /// The log of the session `token` of `service`, which starts now if it
     /// did not exist.
     pub fn log(&self, service: &str, token: &str) -> Log {

@@ -1,7 +1,8 @@
-//! The casino: a ticket costs [`TICKET_SATS`] and goes into the pot, and
-//! the moment it is paid it has a [`WIN_PERCENT`]% chance of winning
-//! [`PRIZE_PERCENT`]% of the pot, ticket included. What is left of the pot
-//! starts the next one. A prize is owed to the session that won it until
+//! The casino: a bet of [`MIN_BET_SATS`] up to [`MAX_BET_PERCENT`]% of the
+//! pot goes into the pot, and the moment it is paid it has a
+//! [`WIN_PERCENT`]% chance of winning twice the bet back from the pot. A
+//! bet the pot can no longer cover by then, as others won meanwhile, is
+//! owed back instead of drawn. A prize is owed to the session that won it until
 //! its wallet answers an `invoicerequest` and the payment goes through, so
 //! a winner who left, or whose payment failed, claims it later.
 
@@ -9,27 +10,31 @@ use crate::cop::{
     min_invoice_sats, pay_invoice, request_invoice, request_payment, unpayable, Flow, Icon, Out,
     Service, Sessions,
 };
-use crate::history::{Deed, History, Log};
+use crate::history::{utc, Deed, Entry, History, Log};
 use async_trait::async_trait;
 use cassis_core::{unix_now, Invoice};
-use hypereffect::vtree::{self, button, card, column, notice, row, text};
+use hypereffect::vtree::{self, badge, button, card, column, input, list, notice, row, text};
 use hypereffect::{Action, Handler};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 use tracing::{info, warn};
 
-const TICKET_SATS: u64 = 100;
-const WIN_PERCENT: u64 = 10;
-const PRIZE_PERCENT: u64 = 90;
+const MIN_BET_SATS: u64 = 10;
+const MAX_BET_PERCENT: u64 = 49;
+const WIN_PERCENT: u64 = 49;
+/// How many of the latest bets and prizes of every session the page shows.
+const SHOWN_ENTRIES: usize = 30;
 
 /// What `casino.json` holds.
 #[derive(Default, Serialize, Deserialize)]
 struct Saved {
     pot: u64,
-    tickets: u64,
+    #[serde(alias = "tickets")]
+    bets: u64,
     wins: u64,
     /// Prizes not paid yet, by session token.
     owed: BTreeMap<String, u64>,
@@ -40,7 +45,19 @@ pub struct Casino {
     path: PathBuf,
     saved: Mutex<Saved>,
     changed: broadcast::Sender<()>,
+    history: History,
+    /// What [`History::latest`] last said, as every flow shows it.
+    latest: Mutex<Vec<Entry>>,
     sessions: Sessions<State>,
+}
+
+/// What became of a paid bet.
+enum Outcome {
+    Lost,
+    /// Won this many sats, now owed.
+    Won(u64),
+    /// The pot could not cover it anymore, so the bet is owed back.
+    Refunded,
 }
 
 impl Casino {
@@ -61,7 +78,9 @@ impl Casino {
             path,
             saved: Mutex::new(saved),
             changed: broadcast::channel(16).0,
-            sessions: Sessions::new(history, "casino"),
+            sessions: Sessions::new(history.clone(), "casino"),
+            latest: Mutex::new(history.latest("casino", SHOWN_ENTRIES)),
+            history,
         }))
     }
 
@@ -75,10 +94,16 @@ impl Casino {
         self.changed.subscribe()
     }
 
-    /// The pot, and the tickets and wins ever.
+    /// The pot, and the bets and wins ever.
     pub fn totals(&self) -> (u64, u64, u64) {
         let saved = self.saved();
-        (saved.pot, saved.tickets, saved.wins)
+        (saved.pot, saved.bets, saved.wins)
+    }
+
+    /// Add `sats` the operator put in to the pot, so there is something to
+    /// bet against.
+    pub fn fund(&self, sats: u64) {
+        self.change(|saved| saved.pot += sats);
     }
 
     /// The prizes not paid yet, by session, the biggest first.
@@ -93,6 +118,14 @@ impl Casino {
         owed
     }
 
+    /// Read the latest bets and prizes again, after one was recorded, and
+    /// draw every flow with them.
+    fn recorded(&self) {
+        let latest = self.history.latest("casino", SHOWN_ENTRIES);
+        *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = latest;
+        let _ = self.changed.send(());
+    }
+
     fn saved(&self) -> std::sync::MutexGuard<'_, Saved> {
         self.saved.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -105,23 +138,28 @@ impl Casino {
         self.saved().owed.get(session).copied().unwrap_or(0)
     }
 
-    /// Put a paid ticket of `session` in the pot and draw it: the prize,
-    /// if it won, which is then owed to `session`.
-    fn draw(&self, session: &str) -> Option<u64> {
+    /// Put a paid bet of `session` in the pot and draw it. A prize, or a
+    /// bet refunded, is then owed to `session`.
+    fn draw(&self, session: &str, bet: u64) -> Outcome {
         let won = roll() < WIN_PERCENT;
-        let mut prize = None;
+        let mut outcome = Outcome::Lost;
         self.change(|saved| {
-            saved.pot += TICKET_SATS;
-            saved.tickets += 1;
+            if bet > max_bet(saved.pot) {
+                *saved.owed.entry(session.to_string()).or_default() += bet;
+                outcome = Outcome::Refunded;
+                return;
+            }
+            saved.pot += bet;
+            saved.bets += 1;
             if won {
-                let sats = saved.pot * PRIZE_PERCENT / 100;
+                let sats = bet * 2;
                 saved.pot -= sats;
                 saved.wins += 1;
                 *saved.owed.entry(session.to_string()).or_default() += sats;
-                prize = Some(sats);
+                outcome = Outcome::Won(sats);
             }
         });
-        prize
+        outcome
     }
 
     /// Take what is owed to `session` if it is exactly `sats`, to pay it.
@@ -158,6 +196,25 @@ impl Casino {
     }
 }
 
+/// The most a bet may be against a pot of `pot` sats.
+fn max_bet(pot: u64) -> u64 {
+    pot * MAX_BET_PERCENT / 100
+}
+
+/// The smallest bet, as invoices start at `min` sats ([`min_invoice_sats`]).
+fn min_bet(min: Option<u64>) -> u64 {
+    min.unwrap_or(0).max(MIN_BET_SATS)
+}
+
+/// What stands for the session `token` where every session sees it: not
+/// the token, which claims its prizes.
+fn nickname(token: &str) -> String {
+    Sha256::digest(token.as_bytes())[..4]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 /// A uniform number below 100.
 fn roll() -> u64 {
     let mut bytes = [0; 8];
@@ -173,7 +230,7 @@ impl Service for Casino {
     }
 
     fn description(&self) -> &'static str {
-        "100 sats a ticket, 10% chance to win 90% of the pot"
+        "Bet up to 49% of the pot, 49% chance to double it"
     }
 
     fn icon(&self) -> Icon {
@@ -199,8 +256,8 @@ impl Service for Casino {
     fn preview(&self) -> String {
         let saved = self.saved();
         format!(
-            "<h2>Pot: {} sats</h2><p class=\"muted\">{} ticket(s), {} win(s).</p>",
-            saved.pot, saved.tickets, saved.wins
+            "<h2>Pot: {} sats</h2><p class=\"muted\">{} bet(s), {} win(s).</p>",
+            saved.pot, saved.bets, saved.wins
         )
     }
 
@@ -245,7 +302,7 @@ impl Service for Casino {
     }
 }
 
-/// What the player is told about their last ticket or prize.
+/// What the player is told about their last bet or prize.
 #[derive(Default)]
 enum Status {
     #[default]
@@ -253,6 +310,8 @@ enum Status {
     Lost,
     /// Won this many sats, and is being asked for an invoice.
     Won(u64),
+    /// The bet was refunded, and is being asked for an invoice.
+    Refunded(u64),
     Sending,
     Paid(String),
     Error(String),
@@ -299,7 +358,14 @@ impl CasinoFlow {
         let pot = self.service.pot();
         let owed = self.service.owed(&self.token);
         let min = min_invoice_sats(&self.service.node);
-        let page = page(pot, owed, &self.state().status, min, self.log.card());
+        let page = {
+            let latest = self
+                .service
+                .latest
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            page(pot, owed, &self.state().status, min, &latest, &self.token)
+        };
         self.out.redraw(page).await
     }
 }
@@ -315,11 +381,24 @@ impl Flow for CasinoFlow {
     async fn action(&self, action: Action) -> Result<(), String> {
         match action.name.as_str() {
             "play" => {
-                if self.service.node.network_ids().is_empty() {
+                let bet = match action.signal("casino.bet") {
+                    Some(hypereffect::Value::String(text)) => text.trim().parse().ok(),
+                    Some(hypereffect::Value::Number(number)) => number.as_u64(),
+                    _ => None,
+                };
+                let min = min_invoice_sats(&self.service.node);
+                if min.is_none() {
                     return self.fail("No networks open.").await;
                 }
+                let (min, max) = (min_bet(min), max_bet(self.service.pot()));
+                if max < min {
+                    return self.fail("The pot is too small to bet against.").await;
+                }
+                let Some(bet) = bet.filter(|bet| (min..=max).contains(bet)) else {
+                    return self.fail(format!("Bet {min} to {max} sats.")).await;
+                };
                 self.set(Status::None);
-                let pot = self.service.pot();
+                self.redraw().await?;
                 let flow = (
                     self.service.clone(),
                     self.out.clone(),
@@ -330,34 +409,35 @@ impl Flow for CasinoFlow {
                 request_payment(
                     &self.service.node,
                     &self.out,
-                    TICKET_SATS,
-                    format!("Casino ticket, pot {} sats", pot + TICKET_SATS),
+                    bet,
+                    format!("Casino bet of {bet} sats"),
                     async move {
                         let (service, out, token, state, log) = flow;
-                        let prize = service.draw(&token);
-                        log.record(
-                            TICKET_SATS,
-                            Deed::Played {
-                                won: prize.unwrap_or(0),
-                            },
-                        );
-                        match prize {
-                            Some(sats) => {
-                                info!("casino: a ticket won {sats} sats");
-                                state.lock().unwrap_or_else(|e| e.into_inner()).status =
-                                    Status::Won(sats);
-                                let owed = service.owed(&token);
-                                if let Err(error) = claim(&out, &state, owed).await {
-                                    warn!("casino: ask for a prize invoice: {error}");
-                                }
+                        let outcome = service.draw(&token, bet);
+                        let status = match outcome {
+                            Outcome::Lost => {
+                                log.record(bet, Deed::Played { won: 0 });
+                                Status::Lost
                             }
-                            None => {
-                                state.lock().unwrap_or_else(|e| e.into_inner()).status =
-                                    Status::Lost
+                            Outcome::Won(sats) => {
+                                info!("casino: a bet of {bet} sats won {sats} sats");
+                                log.record(bet, Deed::Played { won: sats });
+                                Status::Won(sats)
+                            }
+                            Outcome::Refunded => {
+                                info!("casino: refunding a bet of {bet} sats");
+                                Status::Refunded(bet)
+                            }
+                        };
+                        let owes = !matches!(status, Status::Lost);
+                        state.lock().unwrap_or_else(|e| e.into_inner()).status = status;
+                        if owes {
+                            let owed = service.owed(&token);
+                            if let Err(error) = claim(&out, &state, owed).await {
+                                warn!("casino: ask for a prize invoice: {error}");
                             }
                         }
-                        // Draw this flow even if the pot did not change.
-                        let _ = service.changed.send(());
+                        service.recorded();
                     },
                 )
                 .await
@@ -407,6 +487,7 @@ impl Flow for CasinoFlow {
             Ok(()) => {
                 self.log.record(sats, Deed::Won);
                 self.set(Status::Paid(format!("Sent {sats} sats.")));
+                self.service.recorded();
             }
             Err(error) => {
                 warn!("casino: paying a prize failed: {error}");
@@ -423,9 +504,13 @@ fn page(
     owed: u64,
     status: &Status,
     min: Option<u64>,
-    history: Option<vtree::Node>,
+    latest: &[Entry],
+    token: &str,
 ) -> vtree::Node {
-    let unpayable = unpayable(min, TICKET_SATS);
+    let (min_bet, max_bet) = (min_bet(min), max_bet(pot));
+    let unplayable = unpayable(min, min_bet).or_else(|| {
+        (max_bet < min_bet).then(|| "The pot is too small to bet against.".to_string())
+    });
     // The status is always a notice, so its type stays the same as it changes.
     let status = match status {
         Status::None => None,
@@ -433,6 +518,10 @@ fn page(
         Status::Won(sats) => Some((
             "success",
             format!("You won {sats} sats! Waiting for invoice…"),
+        )),
+        Status::Refunded(sats) => Some((
+            "info",
+            format!("The pot changed and can no longer cover your bet, so {sats} sats come back to you. Waiting for invoice…"),
         )),
         Status::Sending => Some(("info", "Sending…".to_string())),
         Status::Paid(text) => Some(("success", text.clone())),
@@ -451,32 +540,80 @@ fn page(
                     .on_press(Handler::action("claim")),
             ])
     });
-    column("page")
-        .children([
-            column("heading").gap("none").children([
-                text("title").variant("h1").text("Casino"),
-                text("subtitle").variant("caption").text(format!(
-                    "{TICKET_SATS} sats a ticket, {WIN_PERCENT}% chance to win {PRIZE_PERCENT}% of the pot"
-                )),
-            ]),
-            card("pot")
-                .title(format!("Pot: {pot} sats"))
-                .children(claim)
-                .children(status.map(|(variant, text)| notice("status").variant(variant).text(text)))
-                .child(
-                    row("play-actions").justify("between").align("center").wrap(true).children([
-                        text("play-hint").variant("caption").text(unpayable.clone().unwrap_or_else(|| {
-                            format!("A win now pays {} sats.", (pot + TICKET_SATS) * PRIZE_PERCENT / 100)
-                        })),
-                        button("play")
-                            .variant("primary")
-                            .label(format!("Play ({TICKET_SATS} sats)"))
-                            .disabled(unpayable.is_some())
-                            .on_press(Handler::action("play")),
-                    ]),
-                ),
-        ])
-        .children(history)
+    column("page").children([
+        column("heading").gap("none").children([
+            text("title").variant("h1").text("Casino"),
+            text("subtitle").variant("caption").text(format!(
+                "Bet {MIN_BET_SATS} sats up to {MAX_BET_PERCENT}% of the pot, {WIN_PERCENT}% chance to double it"
+            )),
+        ]),
+        card("pot")
+            .title(format!("Pot: {pot} sats"))
+            .children(claim)
+            .child(
+                input("bet")
+                    .variant("number")
+                    .label("Bet (sats)")
+                    .bind("casino.bet"),
+            )
+            .children(status.map(|(variant, text)| notice("status").variant(variant).text(text)))
+            .child(
+                row("play-actions").justify("between").align("center").wrap(true).children([
+                    text("play-hint").variant("caption").text(unplayable.clone().unwrap_or_else(|| {
+                        format!("Bets from {min_bet} to {max_bet} sats; a win pays twice the bet.")
+                    })),
+                    button("play")
+                        .variant("primary")
+                        .label("Bet")
+                        .disabled(unplayable.is_some())
+                        .on_press(Handler::action("play")),
+                ]),
+            ),
+        card("history").title("Latest bets").child(
+            list("history-list")
+                .empty("No bets yet.")
+                .children(latest.iter().map(|entry| history_row(entry, token))),
+        ),
+    ])
+}
+
+/// A bet or a prize of any session, as the history card shows it.
+fn history_row(entry: &Entry, token: &str) -> vtree::Node {
+    let id = format!("entry-{}", entry.id.0);
+    let session = &entry.session.0 .1;
+    let who = match session == token {
+        true => "You".to_string(),
+        false => format!("Player {}", nickname(session)),
+    };
+    let (what, sats) = match entry.deed {
+        Deed::Played { won: 0 } => (
+            format!("{who} bet {} sats and lost", entry.sats),
+            badge(format!("{id}-sats")).text(format!("-{} sats", entry.sats)),
+        ),
+        Deed::Played { won } => (
+            format!("{who} bet {} sats and won {won} sats", entry.sats),
+            badge(format!("{id}-sats"))
+                .variant("success")
+                .text(format!("+{won} sats")),
+        ),
+        Deed::Won => (
+            format!("{who} was paid a prize"),
+            badge(format!("{id}-sats")).text(format!("{} sats", entry.sats)),
+        ),
+        _ => (
+            entry.deed.describe(),
+            badge(format!("{id}-sats")).text(format!("{} sats", entry.sats)),
+        ),
+    };
+    row(id.clone()).justify("between").children([
+        column(format!("{id}-what")).gap("none").children([
+            text(format!("{id}-text")).text(what),
+            text(format!("{id}-at"))
+                .variant("caption")
+                .text(utc(entry.at)),
+        ]),
+        sats,
+    ])
 }
 
 #[cfg(test)]
@@ -485,23 +622,40 @@ mod tests {
 
     #[test]
     fn pages_render() {
-        let log = History::in_memory().log("casino", "abc");
-        log.record(TICKET_SATS, Deed::Played { won: 0 });
-        log.record(90, Deed::Won);
+        let history = History::in_memory();
+        history
+            .log("casino", "abc")
+            .record(50, Deed::Played { won: 0 });
+        history
+            .log("casino", "def")
+            .record(50, Deed::Played { won: 100 });
+        history.log("casino", "def").record(100, Deed::Won);
+        history.log("faucet", "abc").record(100, Deed::Received);
+        let latest = history.latest("casino", SHOWN_ENTRIES);
+        assert_eq!(latest.len(), 3);
         let statuses = [
             Status::None,
             Status::Lost,
-            Status::Won(90),
+            Status::Won(100),
+            Status::Refunded(50),
             Status::Sending,
-            Status::Paid("Sent 90 sats.".into()),
+            Status::Paid("Sent 100 sats.".into()),
             Status::Error("Payment failed".into()),
         ];
         // vtree panics on an id used twice anywhere in the tree.
         for status in &statuses {
             for min in [None, Some(1), Some(475)] {
-                vtree::render(&page(0, 0, status, min, None));
-                vtree::render(&page(1000, 90, status, min, log.card()));
+                vtree::render(&page(0, 0, status, min, &[], "abc"));
+                vtree::render(&page(1000, 90, status, min, &latest, "abc"));
             }
         }
+    }
+
+    #[test]
+    fn bets_are_bounded_by_the_pot() {
+        assert_eq!(max_bet(1000), 490);
+        assert_eq!(min_bet(None), MIN_BET_SATS);
+        assert_eq!(min_bet(Some(1)), MIN_BET_SATS);
+        assert_eq!(min_bet(Some(475)), 475);
     }
 }
